@@ -50,7 +50,7 @@ nitrosense persist save
 nitrosense persist status
 ~~~
 
-Successful mode and fan commands, including selections in the Rust dashboard, automatically save that individual setting. An explicit selection of the current value also saves it. AC and battery preferences are independent. If you want both configured, choose settings while connected to each source. The CLI leaves missing settings alone and preserves custom fan data. A manual snapshot only accepts automatic or maximum fan control.
+Successful mode and fan commands, including selections in the Rust dashboard, automatically save that individual setting. An explicit selection of the current value also saves it. AC and battery preferences are independent. If you want both configured, choose settings while connected to each source. The CLI leaves missing settings alone. For custom fans it saves the confirmed CPU and GPU percentages. Login restore reapplies those percentages without running a new tuning cycle.
 
 The per-user Windows Startup shortcut **NitroSense CLI - Restore** runs `persist apply` once at sign-in and exits. It uses the absolute executable path, independently of the Acer alias. When the service is unavailable, the CLI waits 2, 5 and 10 seconds between connection attempts. It never retries a failed write. It restores the mode first, then the fans. No monitoring process runs after the command exits. There is no automatic action on unplugging or resuming from sleep.
 
@@ -63,13 +63,20 @@ Run `nitrosense` or `nitrosense tui` from a terminal at least 60 columns wide an
 | Key | Action |
 | --- | --- |
 | Tab | Switch between performance and device settings |
-| Up / Down, J / K, or 1–6 | Select an option on the current page |
+| Up / Down, J / K, or numbers | Select 1–8 on Performance or 1–6 on Device |
+| 7 / 8, then Left / Right | Select the CPU / GPU target and adjust by 1,000 RPM |
 | Enter | Apply the selected setting |
 | R | Refresh the current page |
 | W | Read the firmware mode via WMI |
 | Q or Esc | Exit and restore the terminal |
 
 Tab switches pages immediately. The dashboard loads device settings in the background after the first performance read. On a page switch it reuses performance readings for up to 3 seconds and device settings for up to 30 seconds. Press R to refresh the current page. Only Enter applies a change, using a fresh device check.
+
+### Custom fan control
+
+Press **7** for CPU or **8** for GPU. Adjust each bar with **Left / Right**. **Enter** on either bar applies both targets. The top row shows measured RPM. Use `nitrosense fan custom 4000 5000` for 4,000 CPU and 5,000 GPU RPM, or `nitrosense fan custom 4000` for the same target on both. Return to automatic control with `nitrosense fan auto`.
+
+The slider range of 1,000–8,000 RPM is a CLI choice. Actual speeds depend on the device. Acer accepts percentages, so the CLI reads both tachometers and makes up to three adjustments, allowing three seconds to verify each one. It requires both RPM readings to be positive and respects the reported percentage limits with a 30% minimum. **Off target** means at least one measurement differs by more than 250 RPM. The confirmed percentages remain applied and saved even in this case. There is no continuous speed regulation. Check `nitrosense rpm` or press **R** for fresh readings.
 
 ## Device settings
 
@@ -109,6 +116,7 @@ The WMI parameter mapping follows the public [battery charge limit example](http
 | `nitrosense mode eco` | Eco mode on battery where supported |
 | `nitrosense fan auto` | Automatic fan control |
 | `nitrosense fan max` | Maximum fan speed |
+| `nitrosense fan custom 4000 5000` | Approximate CPU and GPU RPM targets |
 | `nitrosense --help` | Display usage |
 
 For automation, add `--json` to a noninteractive command. Success uses stdout and exit code 0. Failure uses stderr and exit code 1. For example, `nitrosense status --json | ConvertFrom-Json`.

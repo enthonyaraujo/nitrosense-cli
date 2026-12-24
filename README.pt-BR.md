@@ -39,6 +39,7 @@ nitrosense tui
 | `nitrosense mode eco` | Eco na bateria, quando disponível |
 | `nitrosense fan auto` | Controle automático das ventoinhas |
 | `nitrosense fan max` | Velocidade máxima das ventoinhas |
+| `nitrosense fan custom 4000 5000` | Alvos aproximados de RPM da CPU e da GPU |
 | `nitrosense settings` | Consultar bateria, teclado e USB |
 | `nitrosense --help` | Ver comandos e exemplos |
 
@@ -60,9 +61,15 @@ Após uma mudança, o CLI consulta o resultado depois de cerca de 0,5 s e 3 s. S
 
 ## Painel interativo
 
-Execute `nitrosense` ou `nitrosense tui` em um terminal com pelo menos 60 colunas e 20 linhas. Use **Tab** para alternar entre desempenho e dispositivo, **↑ ↓**, **J/K** ou **1–6** para selecionar e **Enter** para aplicar. **R** atualiza a aba, **W** consulta o firmware e **Q** ou **Esc** sai do painel.
+Execute `nitrosense` ou `nitrosense tui` em um terminal com pelo menos 60 colunas e 20 linhas. Use **Tab** para alternar entre desempenho e dispositivo, **↑ ↓**, **J/K** ou os números **1–8** em desempenho e **1–6** em dispositivo para selecionar. **Enter** aplica, **R** atualiza a aba, **W** consulta o firmware e **Q** ou **Esc** sai do painel.
 
 Ao abrir o painel, a TUI carrega as configurações em segundo plano após a primeira leitura de desempenho. **Tab** troca de aba sem aguardar as consultas. Ao voltar para uma aba, o painel reutiliza os dados de desempenho por até 3 segundos e os do dispositivo por até 30 segundos. Use **R** para atualizar antes disso. Ao pressionar **Enter**, o CLI confere o estado atual antes de aplicar a alteração.
+
+### Ventoinhas no modo Custom
+
+Pressione **7** para CPU ou **8** para GPU. Use **← →** para ajustar a barra selecionada em passos de 1.000 RPM. **Enter** em qualquer barra aplica os dois alvos. O painel mostra as rotações medidas no topo. Pelo terminal, use `nitrosense fan custom 4000 5000` para 4.000 RPM na CPU e 5.000 na GPU, ou `nitrosense fan custom 4000` para o mesmo alvo nas duas. Para voltar ao automático, use `nitrosense fan auto`.
+
+A faixa de 1.000 a 8.000 RPM foi definida no CLI. As rotações possíveis dependem do equipamento. O serviço da Acer recebe porcentagens. O CLI exige leituras positivas das duas ventoinhas e faz até três ajustes, com três segundos de verificação por ajuste. Ele respeita os limites informados pela Acer e usa um piso de 30%. **Off target** indica que pelo menos uma leitura ficou a mais de 250 RPM do alvo. Mesmo nesse caso, as porcentagens confirmadas ficam aplicadas e salvas. A restauração no login reaplica essas porcentagens sem recalibrar. Não há regulação contínua. Use **R** ou `nitrosense rpm` para conferir as rotações.
 
 ## Inicialização e preferências
 
