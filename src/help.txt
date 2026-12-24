@@ -1,0 +1,43 @@
+NitroSense CLI  |  Acer Nitro ANV15-51
+
+Usage: nitrosense [COMMAND] [--json]
+
+Commands:
+  tui                  Open the interactive dashboard (default)
+  status               Show power source, mode and fan control
+  hardware             Read the firmware mode via WMI
+  rpm                  Show CPU and GPU fan speeds
+  profiles             List saved NitroSense scenarios
+  settings             Read all three device settings
+  battery-limit [on|off]       80% cap (off allows a full charge)
+  backlight-timeout [on|off]   30-second keyboard backlight timeout
+  usb-charging [on|off]        Power USB devices while the laptop is off
+  startup status       Check Acer GUI startup tasks
+  startup disable      Disable dedicated Acer GUI boot and logon tasks
+  startup restore      Restore only tasks disabled by this CLI
+  persist status       Show login restore and preferences by power source
+  persist enable       Restore saved preferences once at sign-in
+  persist disable      Remove the login shortcut and keep preferences
+  persist save         Save the current mode and fan setting
+  persist apply        Restore preferences for the current power source now
+  mode <MODE>          Select quiet, balanced, performance or eco
+  fan <SETTING>        Select auto or max
+
+Options:
+  -h, --help           Show this help
+  -V, --version        Print the version
+      --json           Output machine-readable JSON
+
+Examples:
+  nitrosense status --json
+  nitrosense mode performance
+  nitrosense fan auto
+  nitrosense hardware
+  nitrosense battery-limit on
+  nitrosense backlight-timeout off
+  nitrosense usb-charging on
+
+Use quiet or performance on AC power and eco on battery.
+Omit on/off or use status to read a device setting.
+Only mode and fan preferences are restored at sign-in.
+Opening the Acer app may restore the saved scenario.
