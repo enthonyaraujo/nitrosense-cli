@@ -69,7 +69,7 @@ Run `nitrosense` or `nitrosense tui` from a terminal at least 60 columns wide an
 | W | Read the firmware mode via WMI |
 | Q or Esc | Exit and restore the terminal |
 
-The dashboard reads on demand. Values are snapshots. Moving the selection does not write to the device.
+Tab switches pages immediately. The dashboard loads device settings in the background after the first performance read. On a page switch it reuses performance readings for up to 3 seconds and device settings for up to 30 seconds. Press R to refresh the current page. Only Enter applies a change, using a fresh device check.
 
 ## Device settings
 

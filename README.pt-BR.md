@@ -62,6 +62,8 @@ Após uma mudança, o CLI consulta o resultado depois de cerca de 0,5 s e 3 s. S
 
 Execute `nitrosense` ou `nitrosense tui` em um terminal com pelo menos 60 colunas e 20 linhas. Use **Tab** para alternar entre desempenho e dispositivo, **↑ ↓**, **J/K** ou **1–6** para selecionar e **Enter** para aplicar. **R** atualiza a aba, **W** consulta o firmware e **Q** ou **Esc** sai do painel.
 
+Ao abrir o painel, a TUI carrega as configurações em segundo plano após a primeira leitura de desempenho. **Tab** troca de aba sem aguardar as consultas. Ao voltar para uma aba, o painel reutiliza os dados de desempenho por até 3 segundos e os do dispositivo por até 30 segundos. Use **R** para atualizar antes disso. Ao pressionar **Enter**, o CLI confere o estado atual antes de aplicar a alteração.
+
 ## Inicialização e preferências
 
 O controle da interface da Acer e a restauração do CLI são independentes.

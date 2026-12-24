@@ -9,6 +9,8 @@ use crossterm::{
 use serde_json::Value;
 use crate::device;
 use std::io::{self, stdout, Write};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 const ORANGE: Color = Color::Rgb {r:255, g:125, b:57};
 const MUTED: Color = Color::Rgb {r:145, g:158, b:175};
@@ -25,8 +27,38 @@ impl Drop for Screen {
     }
 }
 
+enum Snapshot {
+    Performance(Value, Value),
+    Settings(Value),
+}
+
+fn read_page(devices: bool) -> AppResult<Snapshot> {
+    if devices {
+        return Ok(Snapshot::Settings(device::settings()));
+    }
+    let mut sdk = Session::open()?;
+    let state = control::status(&mut sdk)?;
+    let speeds = control::rpm(&mut sdk).unwrap_or_default();
+    Ok(Snapshot::Performance(state, speeds))
+}
+
+#[derive(Default)]
+struct Page {
+    task: Option<JoinHandle<AppResult<Snapshot>>>,
+    updated: Option<Instant>,
+    failed: bool,
+}
+
+impl Page {
+    fn fresh(&self, devices: bool) -> bool {
+        let ttl = if devices && !self.failed { 30 } else { 3 };
+        self.updated.is_some_and(|t| t.elapsed() < Duration::from_secs(ttl))
+    }
+}
+
 #[derive(Default)]
 struct Dashboard {
+    pages: [Page; 2],
     device_page: bool,
     settings: Value,
     state: Value,
@@ -38,14 +70,82 @@ struct Dashboard {
 }
 
 impl Dashboard {
-    fn refresh(&mut self) -> AppResult<()> {
-        self.state = Value::Null;
-        self.speeds = Value::Null;
-        self.firmware.clear();
-        let mut sdk = Session::open()?;
-        self.state = control::status(&mut sdk)?;
-        self.speeds = control::rpm(&mut sdk).unwrap_or_default();
-        Ok(())
+    fn request(&mut self, devices: bool, force: bool) {
+        let page = &mut self.pages[devices as usize];
+        if page.task.is_some() || (!force && page.fresh(devices)) {
+            return;
+        }
+        page.task = Some(thread::spawn(move || read_page(devices)));
+    }
+
+    fn show_page(&mut self, force: bool) {
+        let devices = self.device_page;
+        self.request(devices, force);
+        let page = &self.pages[devices as usize];
+        self.failed = page.task.is_none() && page.failed;
+        self.message = if page.task.is_some() {
+            if page.updated.is_some() { "Refreshing readings..." } else { "Reading device..." }
+        } else if page.failed {
+            "Some readings unavailable. Press R to retry."
+        } else { "Recent readings. Press R to refresh." }.into();
+    }
+
+    fn switch_page(&mut self) {
+        self.device_page = !self.device_page;
+        self.selected = 0;
+        self.show_page(false);
+    }
+
+    fn finish(&mut self, devices: bool) {
+        let page = &mut self.pages[devices as usize];
+        let Some(task) = page.task.take() else { return };
+        let result = task.join().unwrap_or_else(|_| Err("Device reader stopped.".into()));
+        page.updated = Some(Instant::now());
+        let message = match result {
+            Ok(Snapshot::Settings(rows)) => {
+                self.settings = rows;
+                if device::KEYS.iter().any(|k| self.settings[*k]["error"].is_string()) {
+                    Err("Some settings could not be read.".into())
+                } else {
+                    Ok("Device settings updated.".into())
+                }
+            }
+            Ok(Snapshot::Performance(state, speeds)) => {
+                self.state = state;
+                self.speeds = speeds;
+                self.firmware.clear();
+                Ok("Service snapshot updated.".into())
+            }
+            Err(error) => {
+                if devices {
+                    self.settings = Value::Null;
+                } else {
+                    self.state = Value::Null;
+                    self.speeds = Value::Null;
+                    self.firmware.clear();
+                }
+                Err(error)
+            }
+        };
+        page.failed = message.is_err();
+        if self.device_page == devices {
+            self.report(message);
+        }
+    }
+
+    fn collect_ready(&mut self) -> bool {
+        let mut changed = false;
+        for devices in [false, true] {
+            if self.pages[devices as usize].task.as_ref().is_some_and(JoinHandle::is_finished) {
+                self.finish(devices);
+                // Warm the other tab once, after the initial SDK process has closed.
+                if !devices && self.pages[1].updated.is_none() && self.pages[1].task.is_none() {
+                    self.request(true, false);
+                }
+                changed |= self.device_page == devices;
+            }
+        }
+        changed
     }
 
     fn apply(&mut self) -> AppResult<String> {
@@ -95,7 +195,7 @@ impl Dashboard {
             for (index,key) in device::KEYS.iter().enumerate() {
                 let y = 2 + 4 * index as u16;
                 let active = self.settings[*key]["enabled"].as_bool();
-                let state = match active { Some(true) => "on",Some(false) => "off",None => "unavailable" };
+                let state = match active { Some(true) => "on",Some(false) => "off",None if self.pages[1].task.is_some() => "loading...", None => "unavailable" };
                 row(y,MUTED,&format!("    {:<36} {}",titles[index],state))?;
                 for offset in 0..2 {
                     let i = index * 2 + offset;
@@ -147,50 +247,49 @@ pub fn run() -> io::Result<()> {
     let _guard = Screen;
     execute!(stdout(),EnterAlternateScreen,Hide)?;
     let mut ui = Dashboard::default();
-    let mut next = Some(KeyCode::Char('r'));
+    ui.show_page(false);
     loop {
-        let code = if let Some(c) = next.take() { c } else {
-            ui.draw()?;
-            match event::read()? {
-                Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {break;}
-                    k.code
-                }
-                _ => continue
+        ui.draw()?;
+        // Sleep in the terminal event loop. Only use a timeout while a read is outstanding.
+        while ui.pages.iter().any(|p| p.task.is_some()) {
+            if ui.collect_ready() { ui.draw()?; }
+            if !ui.pages.iter().any(|p| p.task.is_some()) ||
+                event::poll(Duration::from_millis(32))? { break; }
+        }
+        let code = match event::read()? {
+            Event::Key(k) if k.kind == KeyEventKind::Press => {
+                if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {break;}
+                k.code
             }
+            _ => continue,
         };
         if matches!(code, KeyCode::Esc | KeyCode::Char('q'|'Q')) {break;}
         let (width,height) = terminal::size()?;
         if (width < 60 || height < 20) && code == KeyCode::Enter {continue;}
         match code {
-            KeyCode::Tab => {
-                ui.device_page = !ui.device_page;
-                ui.selected = 0;
-                next = Some(KeyCode::Char('r'));
-            }
+            KeyCode::Tab | KeyCode::BackTab => ui.switch_page(),
             KeyCode::Up | KeyCode::Char('k') => ui.selected = (ui.selected + OPTIONS.len()-1) % OPTIONS.len(),
             KeyCode::Down | KeyCode::Char('j') => ui.selected = (ui.selected+1) % OPTIONS.len(),
             KeyCode::Char(c @ '1'..='6') => ui.selected = c as usize - '1' as usize,
-            KeyCode::Enter | KeyCode::Char('r'|'R'|'w'|'W') => {
+            KeyCode::Char('r'|'R') => ui.show_page(true),
+            KeyCode::Enter | KeyCode::Char('w'|'W') if code == KeyCode::Enter || !ui.device_page => {
                 ui.failed = false;
-                ui.message = if code == KeyCode::Enter {"Applying and checking..."} else {"Reading device..."}.into();
+                ui.message = if code == KeyCode::Enter {"Applying and checking..."} else {"Reading firmware..."}.into();
                 ui.draw()?;
-                let result = match code {
-                    KeyCode::Enter => ui.apply(),
-                    _ if ui.device_page => {
-                        ui.settings = device::settings();
-                        if device::KEYS.iter().any(|k| ui.settings[*k]["error"].is_string()) {
-                            Err("Some settings could not be read.".into())
-                        } else { Ok("Device settings updated.".into()) }
+                // Consume any older snapshot before applying, never after the verified write.
+                ui.finish(ui.device_page);
+                let result = if code == KeyCode::Enter {
+                    let response = ui.apply();
+                    if response.is_err() {
+                        ui.pages[ui.device_page as usize].updated = None;
                     }
-                    KeyCode::Char('w'|'W') => {
-                        ui.firmware.clear();
-                        service::hardware().map(|v| {
-                            ui.firmware = label(&v,"mode").into();
-                            render(&Action::Hardware,&v)
-                        })
-                    }
-                    _ => ui.refresh().map(|_| "Service snapshot updated.".to_owned()),
+                    response
+                } else {
+                    ui.firmware.clear();
+                    service::hardware().map(|v| {
+                        ui.firmware = label(&v,"mode").into();
+                        render(&Action::Hardware,&v)
+                    })
                 };
                 ui.report(result);
             }
@@ -198,4 +297,49 @@ pub fn run() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::mpsc;
+
+    #[test]
+    fn tab_does_not_wait_or_repeat_reads() {
+        let mut ui = Dashboard::default();
+        ui.pages[0].updated = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        ui.pages[1].task = Some(thread::spawn(move || rx.recv_timeout(Duration::from_secs(2)).unwrap()));
+        let id = ui.pages[1].task.as_ref().unwrap().thread().id();
+        for _ in 0..10 {
+            ui.switch_page();
+            assert!(ui.device_page);
+            assert!(!ui.collect_ready());
+            ui.switch_page();
+        }
+        assert_eq!(ui.pages[1].task.as_ref().unwrap().thread().id(), id);
+        assert!(ui.pages[0].task.is_none());
+        let message = ui.message.clone();
+        tx.send(Ok(Snapshot::Settings(json!({"battery-limit":{"enabled":true}})))).unwrap();
+        ui.finish(true);
+        assert_eq!(ui.message, message);
+        ui.switch_page();
+        assert!(ui.pages[1].task.is_none());
+        assert_eq!(ui.settings["battery-limit"]["enabled"], true);
+    }
+
+    #[test]
+    fn settings_outlive_fast_changing_telemetry() {
+        let mut page = Page::default();
+        assert!(!page.fresh(true));
+        page.updated = Some(Instant::now() - Duration::from_secs(5));
+        assert!(page.fresh(true));
+        assert!(!page.fresh(false));
+        page.failed = true;
+        assert!(!page.fresh(true));
+        page.failed = false;
+        page.updated = Some(Instant::now() - Duration::from_secs(31));
+        assert!(!page.fresh(true));
+    }
 }
