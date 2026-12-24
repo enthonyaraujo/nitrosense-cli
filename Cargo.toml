@@ -1,0 +1,20 @@
+[package]
+name = "nitrosense-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "nitrosense"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.28.1"
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = "thin"
+codegen-units = 1
+

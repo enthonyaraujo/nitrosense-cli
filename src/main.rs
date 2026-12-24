@@ -1,0 +1,145 @@
+mod control;
+mod device;
+mod persist;
+mod service;
+mod tui;
+#[cfg(test)]
+mod tests;
+
+use control::{AppResult, Setting};
+use serde_json::{json, Value};
+use service::Session;
+use std::io::IsTerminal;
+use std::process::ExitCode;
+
+const HELP: &str = include_str!("help.txt");
+
+#[derive(Debug, PartialEq)]
+enum Action {
+    Settings, Device(String,String),
+    Help, Version, Tui, Status, Hardware, Rpm, Profiles, Startup(String), Persist(String), Change(Setting,String)
+}
+
+fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
+    match args {
+        [] if machine => Ok(Action::Status),
+        [] | ["tui"] if !machine => Ok(Action::Tui),
+        ["tui"] => Err("The interactive dashboard does not support --json.".into()),
+        ["help" | "-h" | "--help"] => Ok(Action::Help),
+        ["--version" | "-V"] => Ok(Action::Version),
+        ["status"] => Ok(Action::Status),
+        ["hardware"] => Ok(Action::Hardware),
+        ["rpm"] => Ok(Action::Rpm),
+        ["profiles"] => Ok(Action::Profiles),
+        ["settings"] => Ok(Action::Settings),
+        [key] if device::KEYS.contains(key) => Ok(Action::Device(key.to_string(), "status".into())),
+        [key, op] if device::KEYS.contains(key) && matches!(*op,"status" | "on" | "off") =>
+            Ok(Action::Device(key.to_string(), op.to_string())),
+        ["persist"] | ["persist","status"] => Ok(Action::Persist("status".into())),
+        ["persist", op] if matches!(*op, "enable" | "disable" | "apply" | "save") => Ok(Action::Persist(op.to_string())),
+        ["startup"] | ["startup","status"] => Ok(Action::Startup("status".into())),
+        ["startup", op] if matches!(*op, "disable" | "restore") => Ok(Action::Startup(op.to_string())),
+        [key @ ("mode" | "fan"), target] => {
+            let setting = if *key == "mode" { Setting::Mode } else { Setting::Fan };
+            setting.code(target)?;
+            Ok(Action::Change(setting, target.to_string()))
+        }
+        _ => Err("Invalid command. Run 'nitrosense --help' for usage.".into())
+    }
+}
+
+fn label<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("unavailable")
+}
+
+fn speed(value: &Value, key: &str) -> String {
+    value[key].as_u64().map_or("--".into(), |v| format!("{v} RPM"))
+}
+
+fn render(action: &Action, v: &Value) -> String {
+    match action {
+        Action::Help => HELP.trim_end().into(),
+        Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
+        Action::Status => format!("AcerAgentService {}  |  {}\nMode    {}\nFans    {}",
+            label(v,"service"),label(v,"power").to_uppercase(),label(v,"mode"),label(v,"fan")),
+        Action::Hardware => format!("Firmware    {} ({})",label(v,"mode"),label(v,"code")),
+        Action::Device(..) => device::describe(v),
+        Action::Settings => device::KEYS.iter().map(|key| device::describe(&v[*key]))
+            .collect::<Vec<_>>().join("\n"),
+        Action::Startup(_) | Action::Persist(_) => label(v,"message").to_owned(),
+        Action::Rpm => format!("CPU    {}\nGPU    {}",speed(v,"cpu"),speed(v,"gpu")),
+        Action::Profiles => {
+            let mut lines = vec![format!("  {:<28} {:<14} {:<14} {}", "SAVED SCENARIO","AC","BATTERY","FANS")];
+            for row in v.as_array().unwrap() {
+                lines.push(format!("{} {:<28} {:<14} {:<14} {}",
+                    if row["active"] == true { "*" } else { " " },label(row,"name"),
+                    label(row,"ac"),label(row,"battery"),label(row,"fan")));
+            }
+            lines.push("* Active in the saved file. Use 'nitrosense status' for live settings.".into());
+            lines.join("\n")
+        }
+        Action::Change(..) => {
+            let message = if v["changed"] == true {
+                format!("{}: {} -> {}  |  Confirmed by Acer after 3 s.",
+                    label(v,"setting"),label(v,"previous"),label(v,"current"))
+            } else {
+                format!("{} is already {}.",label(v,"setting"),label(v,"current"))
+            };
+            format!("{message} Saved for {}.",label(v,"savedFor"))
+        }
+        Action::Tui => String::new(),
+    }
+}
+
+fn run(args: &[&str], machine: bool) -> AppResult<()> {
+    let action = parse(args, machine)?;
+    let result = match &action {
+        Action::Help => json!({"help":HELP.trim_end()}),
+        Action::Version => json!({"version":env!("CARGO_PKG_VERSION")}),
+        Action::Tui => {
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err("A terminal is required. Use 'nitrosense --help' for commands.".into());
+            }
+            return tui::run().map_err(|e| e.to_string());
+        }
+        Action::Hardware => service::hardware()?,
+        Action::Settings => device::settings(),
+        Action::Device(key,op) => device::execute(key,op)?,
+        Action::Startup(operation) => service::startup(operation)?,
+        Action::Persist(operation) => persist::run(operation)?,
+        Action::Profiles => control::profiles()?,
+        Action::Status => control::status(&mut Session::open()?)?,
+        Action::Rpm => control::rpm(&mut Session::open()?)?,
+        Action::Change(setting,target) => persist::remember(&mut Session::open()?, *setting,target)?,
+    };
+    if matches!(&action, Action::Startup(_)) && result["status"] == "unverified" {
+        return Err(label(&result, "message").to_owned());
+    }
+    if machine {
+        println!("{result}");
+    } else {
+        println!("{}",render(&action,&result));
+        if matches!(action, Action::Change(Setting::Mode,_)) {
+            println!("Check with 'nitrosense hardware'. Opening NitroSense may restore the saved mode.");
+        }
+    }
+    if matches!(action,Action::Settings) && device::KEYS.iter().any(|k| result[*k]["error"].is_string()) {
+        return Err("Some device settings were unavailable.".into());
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let mut argv: Vec<_> = std::env::args().skip(1).collect();
+    let machine = argv.iter().any(|v| v == "--json");
+    argv.retain(|v| v != "--json");
+    let args: Vec<_> = argv.iter().map(String::as_str).collect();
+    match run(&args, machine) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if machine { eprintln!("{}",json!({"error":err})); }
+            else { eprintln!("Error: {err}"); }
+            ExitCode::FAILURE
+        }
+    }
+}
