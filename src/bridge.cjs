@@ -23,7 +23,14 @@ async function request(sdk, op, value) {
       await sdk.setDeviceData('OPERATING_MODE', value);
       return true;
     case 'set-fan':
-      if (![0,1].includes(value?.mode) || !Array.isArray(value.custom_fan_data)) break;
+      if (![0,1,2].includes(value?.mode) || !Array.isArray(value.custom_fan_data)) break;
+      if (value.mode === 2) {
+        const rows = value.custom_fan_data;
+        if (!rows.length || !rows.some(row => Number(row?.fan_custom_auto) === 0)) break;
+        if (!rows.every(row => row && typeof row.fan_name === 'string' &&
+          /^[01]$/.test(String(row.fan_custom_auto)) &&
+          /^\d{1,3}$/.test(String(row.fan_custom_speed)) && Number(row.fan_custom_speed) <= 100)) break;
+      }
       await sdk.setDeviceData('FAN_CONTROL', value);
       return true;
   }

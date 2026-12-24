@@ -57,3 +57,15 @@ test('installed SDK packs the 30-second timer as a status field',()=>{
   const result=run([['backlight'],['set-backlight',0],['backlight'],['set-backlight',1],['backlight']]);
   assert.deepEqual(result.map(r=>r.result), [1,true,0,true,1]);
 });
+
+test('custom fan data round-trips through the installed SDK without a socket',()=>{
+  const fan = {mode:2, custom_fan_data:[
+    {fan_name:'CPU', fan_index:0, fan_custom_speed:55, fan_custom_auto:0},
+    {fan_name:'GPU', fan_index:0, fan_custom_speed:65, fan_custom_auto:0},
+    {fan_name:'GPU2', fan_index:1, fan_custom_speed:30, fan_custom_auto:1}
+  ]};
+  const result = run([['set-fan',fan],['fan']]);
+  assert.deepEqual(result.map(r=>r.result), [true,fan]);
+  fan.custom_fan_data[0].fan_custom_speed = 4000;
+  assert.ok(run([['set-fan',fan]])[0].error);
+});
