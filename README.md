@@ -35,9 +35,7 @@ In a new terminal, use `Get-Command nitrosense -All` to check the path. If the A
 
 ## Interactive dashboard
 
-Terminal captures taken during refresh with sensor access unavailable in this session.
-
-![Performance and fan control](docs/performance.svg)
+![Performance and fan control](docs/performance.png)
 
 Use **Tab** to switch pages, **↑ ↓** or **J/K** to select and **Enter** to apply. **R** refreshes, **W** checks firmware on the performance page and **Q** or **Esc** quits. Minimum terminal size is 60 columns by 20 rows.
 
@@ -45,7 +43,7 @@ For **Custom**, select **7** for CPU or **8** for GPU. Use **← →** in 1,000 
 
 The 1,000–8,000 RPM targets are approximate. Acer accepts percentages. The CLI requires both fans to report positive RPM, uses a 30% floor and makes up to three adjustments. **Off target** means at least one fan differs by more than 250 RPM. Confirmed percentages remain applied and saved even then. There is no continuous regulation.
 
-![Battery, keyboard and USB](docs/device.svg)
+![Battery, keyboard and USB](docs/device.png)
 
 These controls toggle the 80% charging cap, the 30-second keyboard backlight timeout and USB charging while powered off. If WMI denies access, try the command in an administrator terminal.
 

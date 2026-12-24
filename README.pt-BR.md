@@ -35,9 +35,7 @@ Em um novo terminal, use `Get-Command nitrosense -All` para conferir o caminho. 
 
 ## Painel interativo
 
-Capturas do terminal durante a atualização, sem acesso aos sensores nesta sessão.
-
-![Desempenho e ventoinhas](docs/performance.svg)
+![Desempenho e ventoinhas](docs/performance.png)
 
 Use **Tab** para trocar de aba, **↑ ↓** ou **J/K** para selecionar e **Enter** para aplicar. **R** atualiza, **W** consulta o firmware na aba de desempenho e **Q** ou **Esc** sai. Tamanho mínimo de 60 colunas por 20 linhas.
 
@@ -45,7 +43,7 @@ Em **Custom**, escolha **7** para CPU ou **8** para GPU. Use **← →** em pass
 
 Os alvos de 1.000 a 8.000 RPM são aproximados. A Acer recebe porcentagens. O CLI precisa de duas leituras positivas, usa um piso de 30% e faz até três ajustes. **Off target** indica diferença superior a 250 RPM em uma das ventoinhas. As porcentagens confirmadas ficam aplicadas e salvas mesmo nesse caso. Não há regulação contínua.
 
-![Bateria, teclado e USB](docs/device.svg)
+![Bateria, teclado e USB](docs/device.png)
 
 As opções controlam o limite de carga de 80%, o desligamento da luz do teclado após 30 segundos e a alimentação USB com o notebook desligado. Se o WMI negar acesso, tente o comando em um terminal como administrador.
 
