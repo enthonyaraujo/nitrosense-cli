@@ -9,7 +9,7 @@ const BRIDGE: &str = concat!(include_str!("../acer.cjs"), "\n", include_str!("br
 const NODE: &str = r"C:\Program Files\nodejs\node.exe";
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
 
-pub fn device_wmi(key: &str, op: &str) -> AppResult<Value> {
+fn query_wmi(key: &str, op: &str) -> AppResult<Value> {
     let mut child = command(POWERSHELL)
         .env("NITROSENSE_DEVICE_OPTION",key)
         .env("NITROSENSE_DEVICE_ACTION",op)
@@ -28,6 +28,15 @@ pub fn device_wmi(key: &str, op: &str) -> AppResult<Value> {
     if !output.status.success() { return Err("Device query failed.".into()); }
     let result: Value = serde_json::from_slice(&output.stdout).map_err(|_|"Invalid WMI response.")?;
     if let Some(error) = result["error"].as_str() { return Err(error.into()); }
+    Ok(result)
+}
+
+pub fn wmi_settings() -> AppResult<Value> {
+    query_wmi("settings", "status")
+}
+
+pub fn device_wmi(key: &str, op: &str) -> AppResult<Value> {
+    let result = query_wmi(key, op)?;
     if result["setting"] != key || !result["enabled"].is_boolean() {
         return Err("Invalid firmware state.".into());
     }

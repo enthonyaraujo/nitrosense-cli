@@ -46,10 +46,18 @@ pub fn execute(key: &str, op: &str) -> AppResult<Value> {
 
 pub fn settings() -> Value {
     let mut rows = json!({});
-    for key in KEYS {
-        rows[key] = execute(key, "status")
-            .unwrap_or_else(|error| json!({"setting":key, "error":error}));
+    let batch = service::wmi_settings();
+    for key in ["battery-limit", "usb-charging"] {
+        rows[key] = match &batch {
+            Ok(data) if data[key]["setting"] == key &&
+                (data[key]["enabled"].is_boolean() || data[key]["error"].is_string()) => data[key].clone(),
+            Ok(_) => json!({"setting":key, "error":"Invalid firmware state."}),
+            Err(error) => json!({"setting":key, "error":error}),
+        };
     }
+    let key = "backlight-timeout";
+    rows[key] = execute(key, "status")
+        .unwrap_or_else(|error| json!({"setting":key, "error":error}));
     rows
 }
 

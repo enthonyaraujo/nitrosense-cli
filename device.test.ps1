@@ -53,6 +53,14 @@ $usb | Add-Member ScriptMethod SetFunction {
     [pscustomobject]@{ReturnValue=0}
 }
 try {
+    $r=Invoke-Fixture settings status
+    Assert-Case ($r.'battery-limit'.enabled -and !$r.'usb-charging'.enabled -and $r.'usb-charging'.cutoffPercent -eq 30) 'read both WMI settings'
+    $battery.features=2
+    $r=Invoke-Fixture settings status
+    Assert-Case ($r.'battery-limit'.error -and $r.'usb-charging'.cutoffPercent -eq 30) 'independent batch errors'
+    $battery.features=3
+    $r=Invoke-Fixture settings on
+    Assert-Case ($r.error -and !$battery.writes -and !$usb.writes) 'batch writes rejected'
     $r=Invoke-Fixture battery-limit status
     Assert-Case ($r.enabled -and $r.limitPercent -eq 80 -and $battery.writes -eq 0) 'read 80 percent'
     $r=Invoke-Fixture battery-limit on

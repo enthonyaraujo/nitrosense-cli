@@ -95,14 +95,28 @@ function Invoke-DeviceOption($key, $op) {
     return $result
 }
 
+function Get-DeviceError($failure) {
+    $message = $failure.Exception.Message
+    if ($message -match '80041003|acesso negado|access denied|access is denied' -or $failure.CategoryInfo.Category -eq 'PermissionDenied') {
+        $message = 'WMI access denied. Retry in an administrator PowerShell under the same account.'
+    }
+    return $message
+}
+
 try {
     $model = (Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name SystemProductName).SystemProductName
     if ($model -ne 'Nitro ANV15-51') { throw 'This build requires a Nitro ANV15-51.' }
-    Invoke-DeviceOption $option $action | ConvertTo-Json -Compress
-} catch {
-    $message = $_.Exception.Message
-    if ($message -match '80041003|acesso negado|access denied|access is denied' -or $_.CategoryInfo.Category -eq 'PermissionDenied') {
-        $message = 'WMI access denied. Retry in an administrator PowerShell under the same account.'
+    if ($option -eq 'settings' -and $action -eq 'status') {
+        # Share one PowerShell startup, but keep failures independent.
+        $rows = @{}
+        foreach ($name in 'battery-limit','usb-charging') {
+            try { $rows[$name] = Invoke-DeviceOption $name 'status' }
+            catch { $rows[$name] = @{setting=$name; error=(Get-DeviceError $_)} }
+        }
+        $rows | ConvertTo-Json -Compress -Depth 4
+    } else {
+        Invoke-DeviceOption $option $action | ConvertTo-Json -Compress
     }
-    [pscustomobject]@{error=$message} | ConvertTo-Json -Compress
+} catch {
+    [pscustomobject]@{error=(Get-DeviceError $_)} | ConvertTo-Json -Compress
 }
