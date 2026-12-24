@@ -12,7 +12,9 @@ Control performance modes, fans, battery charging, keyboard lighting and USB pow
 - Windows PowerShell · Node.js 26 (`C:\Program Files\nodejs\node.exe`)
 - The adapter checks the SDK version and file hashes. App updates may break compatibility.
 
-From the directory containing the executable, run the following in PowerShell.
+Run `NitroSense-CLI-Setup.exe`. Choose **1** or press **Enter** for English, or choose **2** for Brazilian Portuguese. Setup saves this choice for the dashboard. Press **L** on either tab to switch languages and save your preference. If the CLI is already installed, close the dashboard and reopen the installer. Choose **1** to update while keeping your startup settings, **2** to uninstall, or **0** to cancel. Confirm removal with **Y** in English or **S** in Portuguese. Setup removes the CLI and its shortcuts, restores Acer tasks disabled by the CLI, and keeps saved preferences.
+
+For the standalone executable, run the following in PowerShell from its directory.
 
 ~~~powershell
 .\nitrosense.exe --help
@@ -30,6 +32,7 @@ The installer sets up Rust if needed, runs tests and installs the executable in 
 
 - `-DesktopShortcut` adds a **NitroSense CLI** desktop shortcut that opens the dashboard. Omit it to skip the shortcut.
 - `-KeepStartup` preserves startup settings. Without it, setup disables Acer GUI startup tasks and enables preference restoration at sign-in.
+- `-BuildSetup` builds `dist\NitroSense-CLI-Setup.exe` and tests it in a temporary profile.
 
 In a new terminal, use `Get-Command nitrosense -All` to check the path. If the Acer alias comes first, use `& "$env:APPDATA\npm\nitrosense.exe" tui`.
 

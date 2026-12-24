@@ -30,6 +30,14 @@ fn write(dir: &Path, name: &str, value: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub fn portuguese() -> bool {
+    directory().and_then(|dir| read(&dir, "language.txt")).ok().flatten().as_deref() == Some("pt-BR")
+}
+
+pub fn save_language(pt: bool) -> AppResult<()> {
+    write(&directory()?, "language.txt", if pt { "pt-BR" } else { "en" })
+}
+
 fn source(sdk: &mut impl Acer) -> AppResult<&'static str> {
     match control::power(&sdk.get("power")?)? {
         "ac" => Ok("ac"),

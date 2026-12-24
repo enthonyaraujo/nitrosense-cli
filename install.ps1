@@ -1,30 +1,46 @@
-[CmdletBinding()]
-param([switch]$KeepStartup, [switch]$DesktopShortcut)
+﻿[CmdletBinding()]
+param([switch]$KeepStartup, [switch]$DesktopShortcut, [switch]$Remove,
+      [switch]$Packaged, [switch]$BuildSetup, [switch]$Portuguese,
+      [string]$DesktopDirectory = [Environment]::GetFolderPath('DesktopDirectory'))
 $ErrorActionPreference = 'Stop'
+function Get-SetupText([string]$English, [string]$Brazilian) {
+    if ($Portuguese) { return $Brazilian }
+    return $English
+}
 function Invoke-Checked([string]$Program, [string[]]$Options) {
     & $Program @Options
-    if ($LASTEXITCODE -ne 0) { throw "$Program $Options failed ($LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) {
+        throw (Get-SetupText "$Program $Options failed ($LASTEXITCODE)" "Falha ao executar $Program $Options ($LASTEXITCODE)")
+    }
 }
 function New-NitroShortcut([string]$Desktop, [string]$Executable) {
     $file = Join-Path $Desktop 'NitroSense CLI.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($file)
     if ((Test-Path -LiteralPath $file) -and ($link.TargetPath -ne $Executable -or $link.Arguments -ne 'tui')) {
-        throw "Another shortcut already exists at $file"
+        throw (Get-SetupText "Another shortcut already exists at $file" "Já existe outro atalho em $file")
     }
     $link.TargetPath = $Executable
     $link.Arguments = 'tui'
     $link.IconLocation = "$Executable,0"
     $link.WorkingDirectory = Split-Path -Parent $Executable
-    $link.Description = 'NitroSense CLI dashboard'
+    $link.Description = Get-SetupText 'NitroSense CLI dashboard' 'Painel do NitroSense CLI'
     $link.Save()
     $saved = $shell.CreateShortcut($file)
-    if ($saved.TargetPath -ne $Executable -or $saved.Arguments -ne 'tui') { throw 'Shortcut verification failed.' }
-    Write-Host "Created $file"
+    if ($saved.TargetPath -ne $Executable -or $saved.Arguments -ne 'tui') {
+        throw (Get-SetupText 'Shortcut verification failed.' 'Falha ao verificar o atalho.')
+    }
+    Write-Host (Get-SetupText "Created $file" "Atalho criado em $file")
 }
-Push-Location $PSScriptRoot
-try {
-    if (!(Test-Path 'C:\Program Files\nodejs\node.exe')) { throw 'Install Node.js in C:\Program Files\nodejs first.' }
+function Remove-NitroShortcut([string]$File, [string]$Executable, [string]$Arguments) {
+    if (!(Test-Path -LiteralPath $File -PathType Leaf)) { return }
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($File)
+    if ($link.TargetPath -eq $Executable -and $link.Arguments -eq $Arguments) {
+        Remove-Item -LiteralPath $File
+    }
+}
+function Build-NitroCli {
     $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
     if (!$cargo) {
         $cargo = "$HOME\.cargo\bin\cargo.exe"
@@ -47,18 +63,62 @@ try {
     $target = Join-Path $PSScriptRoot 'target'
     Invoke-Checked $cargo @('test','--target-dir',$target)
     Invoke-Checked $cargo @('build','--release','--locked','--target-dir',$target)
-    $src = Join-Path $target 'release\nitrosense.exe'
-    & "$PSScriptRoot\embed-icon.ps1" -Executable $src
-    Invoke-Checked $src @('--version')
+    New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+    Copy-Item -LiteralPath "$target\release\nitrosense.exe" -Destination 'dist\nitrosense.exe' -Force
+    & "$PSScriptRoot\embed-icon.ps1" -Executable 'dist\nitrosense.exe'
+}
+Push-Location $PSScriptRoot
+try {
+    if ($BuildSetup) {
+        Build-NitroCli
+        $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        $output = '.\dist\NitroSense-CLI-Setup.exe'
+        Invoke-Checked $compiler @('/nologo','/codepage:65001','/optimize+','/platform:x64',
+            "/out:$output",'/win32icon:assets\nitrosense-cli.ico',
+            '/resource:dist\nitrosense.exe,nitrosense.exe','/resource:install.ps1,install.ps1','Setup.cs')
+        Invoke-Checked $output @('--verify')
+        return
+    }
     $dir = Join-Path $env:APPDATA 'npm'
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $exe = Join-Path $dir 'nitrosense.exe'
     $marker = Join-Path $dir 'nitrosense-cli.install.json'
-    $oldHash = if (Test-Path $marker) { (Get-Content $marker -Raw | ConvertFrom-Json).sha256 }
-    if ((Test-Path $exe) -and (Get-FileHash $exe).Hash -ne $oldHash) { throw "Unmanaged file at $exe" }
+    $oldHash = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).sha256 }
+    $installed = Test-Path -LiteralPath $exe -PathType Leaf
+    if ($installed -and (Get-FileHash -LiteralPath $exe).Hash -ne $oldHash) {
+        throw (Get-SetupText "Unmanaged file at $exe" "O instalador não reconhece o arquivo em $exe")
+    }
+    if ($installed -and (Get-Process -Name nitrosense -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
+        throw (Get-SetupText 'Close NitroSense CLI before continuing.' 'Feche o NitroSense CLI antes de continuar.')
+    }
+    if ($Remove) {
+        if (!$installed) { throw (Get-SetupText 'NitroSense CLI is not installed.' 'O NitroSense CLI não está instalado.') }
+        $tasks = Join-Path $env:LOCALAPPDATA 'NitroSense-CLI\startup'
+        if ((Test-Path -LiteralPath $tasks) -and (Get-ChildItem -LiteralPath $tasks -Filter '*.disabled')) {
+            Invoke-Checked $exe @('startup','restore') | Out-Null
+        }
+        $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
+        Remove-NitroShortcut $login $exe 'persist apply'
+        if ($DesktopDirectory) { Remove-NitroShortcut (Join-Path $DesktopDirectory 'NitroSense CLI.lnk') $exe 'tui' }
+        # The npm directory and its PATH entry are shared with other commands.
+        Remove-Item -LiteralPath $exe
+        Remove-Item -LiteralPath $marker
+        Write-Host (Get-SetupText 'NitroSense CLI has been uninstalled.' 'NitroSense CLI desinstalado.')
+        return
+    }
+    if (!(Test-Path 'C:\Program Files\nodejs\node.exe')) {
+        throw (Get-SetupText 'Install Node.js in C:\Program Files\nodejs first.' 'Instale o Node.js em C:\Program Files\nodejs antes de continuar.')
+    }
+    if ($Packaged) {
+        $src = Join-Path $PSScriptRoot 'nitrosense.exe'
+    } else {
+        Build-NitroCli
+        $src = Join-Path $PSScriptRoot 'dist\nitrosense.exe'
+    }
+    Invoke-Checked $src @('--version')
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $hash = (Get-FileHash $src).Hash
     Copy-Item -LiteralPath $src -Destination $exe -Force
-    if ((Get-FileHash $exe).Hash -ne $hash) { throw 'Copy verification failed.' }
+    if ((Get-FileHash $exe).Hash -ne $hash) { throw (Get-SetupText 'Copy verification failed.' 'Falha ao verificar a cópia.') }
     @{sha256=$hash} | ConvertTo-Json | Set-Content $marker -Encoding ASCII
     Invoke-Checked $exe @('--version')
     Invoke-Checked $exe @('--help') | Out-Null
@@ -71,14 +131,19 @@ try {
         $rest = ($userPath -split ';' | Where-Object { $_ -and $_ -ne $dir }) -join ';'
         [Environment]::SetEnvironmentVariable('Path',"$dir;$rest",'User')
     }
-    Write-Host "Installed $exe. Open a new terminal and run nitrosense --help."
     if ($DesktopShortcut) {
-        New-NitroShortcut ([Environment]::GetFolderPath('DesktopDirectory')) $exe
+        New-NitroShortcut $DesktopDirectory $exe
     }
     if (!$KeepStartup) {
-        Invoke-Checked $exe @('startup','disable')
-        Invoke-Checked $exe @('persist','enable')
+        Invoke-Checked $exe @('startup','disable') | Out-Null
+        Invoke-Checked $exe @('persist','enable') | Out-Null
     }
+    if ($Packaged) {
+        $prefs = Join-Path $env:LOCALAPPDATA 'NitroSense-CLI\preferences'
+        [void][IO.Directory]::CreateDirectory($prefs)
+        Set-Content -LiteralPath (Join-Path $prefs 'language.txt') -Encoding ASCII -Value (Get-SetupText 'en' 'pt-BR')
+    }
+    Write-Host (Get-SetupText "Installed NitroSense CLI at $exe" "NitroSense CLI instalado em $exe")
 } finally {
     Pop-Location
 }

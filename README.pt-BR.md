@@ -12,7 +12,9 @@ Controle modos de desempenho, ventoinhas, bateria, teclado e USB pelo terminal d
 - Windows PowerShell · Node.js 26 (`C:\Program Files\nodejs\node.exe`)
 - O adaptador verifica a versão e os arquivos do SDK. Atualizações do aplicativo podem impedir a conexão.
 
-Com o executável em uma pasta de sua escolha, abra o PowerShell nessa pasta e execute
+Abra `NitroSense-CLI-Setup.exe`. Escolha **1** ou pressione **Enter** para inglês ou escolha **2** para português do Brasil. O instalador salva esse idioma para o painel. Pressione **L** em qualquer aba para trocar o idioma e salvar a preferência. Se o CLI já estiver instalado, feche o painel e abra o instalador novamente. Escolha **1** para atualizar mantendo a inicialização atual, **2** para remover ou **0** para cancelar. Confirme a remoção com **S** em português ou **Y** em inglês. O instalador remove o CLI e seus atalhos, restaura as tarefas da Acer desativadas pelo CLI e preserva as preferências salvas.
+
+Se estiver usando o executável avulso, abra o PowerShell na pasta dele e execute
 
 ~~~powershell
 .\nitrosense.exe --help
@@ -30,6 +32,7 @@ O instalador prepara o Rust se necessário, executa os testes e instala o binár
 
 - `-DesktopShortcut` cria o atalho **NitroSense CLI** na área de trabalho para abrir o painel. Omita para não criar o atalho.
 - `-KeepStartup` preserva a inicialização atual. Sem essa opção, o instalador desativa as tarefas de abertura da interface Acer e ativa a restauração de preferências no login.
+- `-BuildSetup` gera e testa `dist\NitroSense-CLI-Setup.exe` em um perfil temporário.
 
 Em um novo terminal, use `Get-Command nitrosense -All` para conferir o caminho. Se o alias da Acer aparecer primeiro, use `& "$env:APPDATA\npm\nitrosense.exe" tui`.
 
