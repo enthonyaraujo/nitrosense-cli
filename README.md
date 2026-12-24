@@ -10,37 +10,24 @@ Change performance modes, control fans and check your Acer Nitro from a Windows 
 
 The current target is the Acer Nitro ANV15-51 running Windows x64 with NitroSense **5.2.84.0**, Windows PowerShell and Node.js 26. The adapter checks the installed package version and file hashes. Other models or versions may be incompatible.
 
-From the project folder, try the Node launcher before installing anything. These commands only read information.
+Run the installer in PowerShell from the project directory. It installs Rust GNU x64 if Cargo is missing, runs tests and builds the release. The first installation requires internet access. The only command installed is `%APPDATA%\npm\nitrosense.exe`. SDK operations still require `C:\Program Files\nodejs\node.exe`.
 
 ~~~powershell
-.\nitrosense.cmd --help
-.\nitrosense.cmd status
-.\nitrosense.cmd settings
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ~~~
 
-Use `.\nitrosense.cmd tui` for the interactive dashboard. The Node launcher has been tested on the target laptop. The native Rust build still needs validation.
-
-The Acer desktop app also registers a Windows execution alias named `NitroSense.exe`. If the app opens, check `Get-Command nitrosense -All` and use `nitrosense.cmd --help` to select the CLI launcher explicitly. After installing the CLI, `nitrosense-cli --help` also works.
-
-## Install
-
-Run the installer from the project folder. **By default it disables dedicated Acer GUI startup tasks and enables CLI restore at sign-in.** Use the command below to keep startup unchanged. Omit the flag to opt into the default behavior.
+By default the installer disables Acer GUI startup and enables preference restoration at sign-in. Append `-KeepStartup` to preserve current settings. Open a new terminal and check that the command resolves to the executable under `npm`. If WindowsApps comes first, use the full executable path.
 
 ~~~powershell
-.\install.cmd --keep-startup
+Get-Command nitrosense -All
 nitrosense --help
-nitrosense --version
 nitrosense status
-nitrosense hardware
+nitrosense tui
 ~~~
-
-The installer downloads [Rust for Windows](https://rust-lang.github.io/rustup/installation/windows.html) and Cargo dependencies into `.tools` on the first run. It uses the x64 GNU toolchain, checks the rustup download against its published SHA-256, runs the Rust tests, then builds and installs two copies of the same executable in `%APPDATA%\npm`. For bare commands, this directory must be on your PATH. No registry or system PATH edits are made. If the command isn't found, run `& "$env:APPDATA\npm\nitrosense.exe" --version`.
-
-Use `.\prepare.cmd` for dependencies only or `.\build.cmd` for a local release in `target\release\nitrosense.exe`. The generated Cargo.lock should be retained for repeat builds.
 
 ## Acer GUI startup
 
-After copying and checking the binaries, `.\install.cmd` runs `nitrosense startup disable` and then `nitrosense persist enable`. Use `.\install.cmd --keep-startup` to leave both startup settings alone. The Node launcher supports the same commands before the Rust build is available.
+The default installation runs `nitrosense startup disable` followed by `nitrosense persist enable`.
 
 ~~~powershell
 nitrosense startup status
@@ -71,7 +58,7 @@ Preferences are stored in `%LOCALAPPDATA%\NitroSense-CLI\preferences`. Use `pers
 
 ## Dashboard
 
-Run `nitrosense` or `nitrosense tui` from a terminal at least 60 columns wide and 20 rows tall. The installed Node launcher includes a dashboard using only built-in Node modules. If the Rust executable is installed, the launcher uses its native dashboard instead.
+Run `nitrosense` or `nitrosense tui` from a terminal at least 60 columns wide and 20 rows tall.
 
 | Key | Action |
 | --- | --- |
@@ -134,8 +121,8 @@ Rust handles arguments, TUI events, settings validation, power restrictions, rea
 
 A NitroSense package update can invalidate the pinned adapter. Check the version before investigating connection errors. If a change times out, read status and firmware before retrying.
 
-Rust tests use a simulated Acer service. Run `node bridge.test.cjs` to exercise the bundled bridge against the installed SDK with simulated data and no real socket. The Node launcher supports English commands and the [original Portuguese aliases](README-node.md). Run `node tui.test.cjs` to check dashboard navigation and actions with simulated responses. Run `.\startup.test.ps1` from the repository root for the simulated scheduler tests.
+Rust tests use a simulated Acer service. Run `node bridge.test.cjs` to exercise the bundled bridge against the installed SDK with simulated data and no real socket. Run `node tui.test.cjs` to check dashboard navigation and actions with simulated responses. Run `.\startup.test.ps1` from the repository root for the simulated scheduler tests.
 
 Run `node persist.test.cjs` for simulated hardware and temporary Windows shortcut tests. Run `node device.test.cjs` and `.\device.test.ps1` from the project directory to test the three device commands with simulated responses. The PowerShell fixtures replace the WMI calls.
 
-Before uninstalling, run `nitrosense persist disable` and optionally `nitrosense startup restore`. Remove the project's `nitrosense.cmd`, `nitrosense.exe`, `nitrosense-cli.exe` and `nitrosense-cli.install.json` from the installation directory. Leave the Acer alias under WindowsApps intact.
+Before uninstalling, run `nitrosense persist disable` and optionally `nitrosense startup restore`. Remove the project's `nitrosense.exe` and `nitrosense-cli.install.json` from the installation directory. Leave the Acer alias under WindowsApps intact.

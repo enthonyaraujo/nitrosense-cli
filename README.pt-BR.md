@@ -10,30 +10,20 @@ Controle o desempenho, as ventoinhas e outros ajustes do Acer Nitro pelo termina
 
 O projeto foi desenvolvido para o Acer Nitro ANV15-51 com Windows x64, NitroSense **5.2.84.0**, Windows PowerShell e Node.js 26. O adaptador verifica a versão e o conteúdo dos arquivos da Acer. Outros modelos ou atualizações do aplicativo podem ser incompatíveis.
 
-Na pasta do projeto, abra o PowerShell e experimente o lançador em Node.js. Os comandos abaixo apenas consultam informações.
+Na pasta do projeto, execute o instalador pelo PowerShell. Ele instala o Rust GNU x64 se o Cargo estiver ausente, roda os testes e compila o executável. A primeira instalação requer internet. O único comando instalado é `%APPDATA%\npm\nitrosense.exe`. A comunicação com o SDK ainda requer `C:\Program Files\nodejs\node.exe`.
 
 ~~~powershell
-.\nitrosense.cmd --help
-.\nitrosense.cmd status
-.\nitrosense.cmd settings
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ~~~
 
-Use `.\nitrosense.cmd tui` para abrir o painel. O lançador Node foi testado no notebook. A compilação nativa em Rust ainda precisa de validação.
-
-## Instalação
-
-**Por padrão, o instalador desativa as tarefas dedicadas à abertura automática da interface da Acer e ativa a restauração de preferências do CLI ao entrar no Windows.** Para preservar a inicialização atual, use a opção abaixo. Para adotar o comportamento padrão, remova `--keep-startup`.
+Por padrão, o instalador desativa a inicialização automática da interface da Acer e ativa a restauração de preferências ao entrar no Windows. Acrescente `-KeepStartup` para preservar a configuração atual. Abra um novo terminal e confira se o comando aponta para o executável em `npm`. Se aparecer WindowsApps primeiro, use o caminho completo do executável.
 
 ~~~powershell
-.\install.cmd --keep-startup
+Get-Command nitrosense -All
 nitrosense --help
 nitrosense status
-nitrosense hardware
+nitrosense tui
 ~~~
-
-O instalador baixa o Rust GNU x64 e as dependências para `.tools`, verifica o instalador do Rust, executa os testes e instala `nitrosense.exe` e `nitrosense-cli.exe` em `%APPDATA%\npm`. Essa pasta precisa estar no PATH. O instalador não altera o PATH. O executável ainda usa o Node.js em `C:\Program Files\nodejs\node.exe` para se comunicar com a Acer.
-
-Se o Windows abrir o aplicativo da Acer, consulte `Get-Command nitrosense -All`. Use `nitrosense-cli --help` após instalar ou `.\nitrosense.cmd --help` na pasta do projeto. Para apenas preparar o ambiente ou compilar localmente, use `.\prepare.cmd` ou `.\build.cmd`, respectivamente.
 
 ## Comandos
 
