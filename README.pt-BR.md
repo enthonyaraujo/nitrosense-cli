@@ -2,96 +2,75 @@
 
 [English](README.md) · **Português do Brasil**
 
-Controle o desempenho, as ventoinhas e outros ajustes do Acer Nitro pelo terminal do Windows. A ideia é evitar abrir a interface gráfica do NitroSense para ajustes rápidos, especialmente durante jogos, porque ela consome bastante memória RAM. Cada comando encerra assim que termina.
+Controle modos de desempenho, ventoinhas, bateria, teclado e USB pelo terminal do Windows. A ideia é evitar abrir a interface gráfica do NitroSense e poupar memória durante os jogos.
 
-**Mantenha o Acer NitroSense instalado.** O CLI é um complemento não oficial e não substitui o aplicativo por completo. Ele usa o SDK incluído no NitroSense e os serviços da Acer. Para recursos que o CLI ainda não oferece, use o aplicativo original. Ao abrir, ele pode reaplicar o cenário salvo pela Acer.
+**Mantenha o Acer NitroSense instalado.** Este complemento não oficial usa o SDK e os serviços da Acer. Ele não substitui o aplicativo completo. Abrir o aplicativo pode reaplicar o cenário salvo.
 
-## Primeiros passos
+## Requisitos e instalação
 
-O projeto foi desenvolvido para o Acer Nitro ANV15-51 com Windows x64, NitroSense **5.2.84.0**, Windows PowerShell e Node.js 26. O adaptador verifica a versão e o conteúdo dos arquivos da Acer. Outros modelos ou atualizações do aplicativo podem ser incompatíveis.
+- Windows x64 · Acer Nitro ANV15-51 · NitroSense **5.2.84.0**
+- Windows PowerShell · Node.js 26 (`C:\Program Files\nodejs\node.exe`)
+- O adaptador verifica a versão e os arquivos do SDK. Atualizações do aplicativo podem impedir a conexão.
 
-Na pasta do projeto, execute o instalador pelo PowerShell. Ele instala o Rust GNU x64 se o Cargo estiver ausente, roda os testes e compila o executável. A primeira instalação requer internet. O único comando instalado é `%APPDATA%\npm\nitrosense.exe`. A comunicação com o SDK ainda requer `C:\Program Files\nodejs\node.exe`.
-
-~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-~~~
-
-Por padrão, o instalador desativa a inicialização automática da interface da Acer e ativa a restauração de preferências ao entrar no Windows. Acrescente `-KeepStartup` para preservar a configuração atual. Abra um novo terminal e confira se o comando aponta para o executável em `npm`. Se aparecer WindowsApps primeiro, use o caminho completo do executável.
+Com o executável em uma pasta de sua escolha, abra o PowerShell nessa pasta e execute
 
 ~~~powershell
-Get-Command nitrosense -All
-nitrosense --help
-nitrosense status
-nitrosense tui
+.\nitrosense.exe --help
+.\nitrosense.exe status
+.\nitrosense.exe tui
 ~~~
 
-## Comandos
+Para compilar e instalar a partir do código-fonte, execute na raiz do projeto
 
-| Comando | Função |
-| --- | --- |
-| `nitrosense status` | Consultar alimentação, modo e ventoinhas no serviço da Acer |
-| `nitrosense hardware` | Conferir o modo diretamente no firmware pelo WMI |
-| `nitrosense rpm` | Ler as rotações das ventoinhas da CPU e da GPU |
-| `nitrosense profiles` | Listar cenários salvos em disco. O asterisco indica o ativo no arquivo |
-| `nitrosense mode quiet` | Silencioso na tomada |
-| `nitrosense mode balanced` | Equilibrado na tomada ou na bateria |
-| `nitrosense mode performance` | Desempenho na tomada |
-| `nitrosense mode eco` | Eco na bateria, quando disponível |
-| `nitrosense fan auto` | Controle automático das ventoinhas |
-| `nitrosense fan max` | Velocidade máxima das ventoinhas |
-| `nitrosense fan custom 4000 5000` | Alvos aproximados de RPM da CPU e da GPU |
-| `nitrosense settings` | Consultar bateria, teclado e USB |
-| `nitrosense --help` | Ver comandos e exemplos |
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -DesktopShortcut -KeepStartup
+~~~
 
-Para automação, use `--json`, por exemplo `nitrosense status --json | ConvertFrom-Json`. O código de saída é 0 em caso de sucesso e 1 em caso de erro. Uma consulta parcial de `settings` mostra as leituras disponíveis.
+O instalador prepara o Rust se necessário, executa os testes e instala o binário em `%APPDATA%\npm`.
 
-## Bateria, teclado e USB
+- `-DesktopShortcut` cria o atalho **NitroSense CLI** na área de trabalho para abrir o painel. Omita para não criar o atalho.
+- `-KeepStartup` preserva a inicialização atual. Sem essa opção, o instalador desativa as tarefas de abertura da interface Acer e ativa a restauração de preferências no login.
 
-Use `on` para ativar, `off` para desativar ou omita o argumento para consultar.
-
-| Comando | Ativado | Desativado |
-| --- | --- | --- |
-| `nitrosense battery-limit` | Limita a carga a 80% | Permite carga completa |
-| `nitrosense backlight-timeout` | Apaga o teclado após 30 segundos de inatividade | Desativa o temporizador sem alterar o brilho |
-| `nitrosense usb-charging` | Alimenta a porta USB compatível com o notebook desligado | Desativa essa alimentação |
-
-O temporizador usa o SDK da Acer. Bateria e USB usam WMI. Se o Windows negar acesso, execute o comando específico como administrador. O CLI evita alterar a carga durante a calibração e preserva o limite de bateria da USB em 10%, 20% ou 30%. Se não reconhecer esse limite, evita a gravação.
-
-Após uma mudança, o CLI consulta o resultado depois de cerca de 0,5 s e 3 s. Se o comando expirar, consulte o estado antes de tentar novamente.
+Em um novo terminal, use `Get-Command nitrosense -All` para conferir o caminho. Se o alias da Acer aparecer primeiro, use `& "$env:APPDATA\npm\nitrosense.exe" tui`.
 
 ## Painel interativo
 
-Execute `nitrosense` ou `nitrosense tui` em um terminal com pelo menos 60 colunas e 20 linhas. Use **Tab** para alternar entre desempenho e dispositivo, **↑ ↓**, **J/K** ou os números **1–8** em desempenho e **1–6** em dispositivo para selecionar. **Enter** aplica, **R** atualiza a aba, **W** consulta o firmware e **Q** ou **Esc** sai do painel.
+Capturas do terminal durante a atualização, sem acesso aos sensores nesta sessão.
 
-Ao abrir o painel, a TUI carrega as configurações em segundo plano após a primeira leitura de desempenho. **Tab** troca de aba sem aguardar as consultas. Ao voltar para uma aba, o painel reutiliza os dados de desempenho por até 3 segundos e os do dispositivo por até 30 segundos. Use **R** para atualizar antes disso. Ao pressionar **Enter**, o CLI confere o estado atual antes de aplicar a alteração.
+![Desempenho e ventoinhas](docs/performance.svg)
 
-### Ventoinhas no modo Custom
+Use **Tab** para trocar de aba, **↑ ↓** ou **J/K** para selecionar e **Enter** para aplicar. **R** atualiza, **W** consulta o firmware na aba de desempenho e **Q** ou **Esc** sai. Tamanho mínimo de 60 colunas por 20 linhas.
 
-Pressione **7** para CPU ou **8** para GPU. Use **← →** para ajustar a barra selecionada em passos de 1.000 RPM. **Enter** em qualquer barra aplica os dois alvos. O painel mostra as rotações medidas no topo. Pelo terminal, use `nitrosense fan custom 4000 5000` para 4.000 RPM na CPU e 5.000 na GPU, ou `nitrosense fan custom 4000` para o mesmo alvo nas duas. Para voltar ao automático, use `nitrosense fan auto`.
+Em **Custom**, escolha **7** para CPU ou **8** para GPU. Use **← →** em passos de 1.000 RPM. **Enter** aplica os dois alvos.
 
-A faixa de 1.000 a 8.000 RPM foi definida no CLI. As rotações possíveis dependem do equipamento. O serviço da Acer recebe porcentagens. O CLI exige leituras positivas das duas ventoinhas e faz até três ajustes, com três segundos de verificação por ajuste. Ele respeita os limites informados pela Acer e usa um piso de 30%. **Off target** indica que pelo menos uma leitura ficou a mais de 250 RPM do alvo. Mesmo nesse caso, as porcentagens confirmadas ficam aplicadas e salvas. A restauração no login reaplica essas porcentagens sem recalibrar. Não há regulação contínua. Use **R** ou `nitrosense rpm` para conferir as rotações.
+Os alvos de 1.000 a 8.000 RPM são aproximados. A Acer recebe porcentagens. O CLI precisa de duas leituras positivas, usa um piso de 30% e faz até três ajustes. **Off target** indica diferença superior a 250 RPM em uma das ventoinhas. As porcentagens confirmadas ficam aplicadas e salvas mesmo nesse caso. Não há regulação contínua.
 
-## Inicialização e preferências
+![Bateria, teclado e USB](docs/device.svg)
 
-O controle da interface da Acer e a restauração do CLI são independentes.
+As opções controlam o limite de carga de 80%, o desligamento da luz do teclado após 30 segundos e a alimentação USB com o notebook desligado. Se o WMI negar acesso, tente o comando em um terminal como administrador.
 
-| Comando | Função |
-| --- | --- |
-| `nitrosense startup status` | Consultar tarefas de inicialização da Acer |
-| `nitrosense startup disable` | Desativar as tarefas dedicadas à abertura da interface |
-| `nitrosense startup restore` | Reativar somente tarefas desativadas pelo CLI |
-| `nitrosense persist save` | Salvar modo e ventilação atuais para a alimentação em uso |
-| `nitrosense persist status` | Ver preferências, atalho e último resultado |
-| `nitrosense persist apply` | Aplicar agora as preferências da alimentação atual |
-| `nitrosense persist enable` | Ativar a restauração ao entrar no Windows |
-| `nitrosense persist disable` | Remover o atalho e manter as preferências |
+## Comandos
 
-O CLI preserva os serviços da Acer. Tarefas compartilhadas podem afetar outras contas. Se aparecer `unverified` ou `not found`, confira o Agendador de Tarefas e os aplicativos de inicialização. Caso a interface já esteja aberta, feche-a manualmente.
+~~~text
+nitrosense tui
+nitrosense status
+nitrosense hardware
+nitrosense rpm
+nitrosense profiles
+nitrosense settings
+nitrosense mode quiet|balanced|performance|eco
+nitrosense fan auto|max
+nitrosense fan custom 4000 5000
+nitrosense battery-limit [on|off]
+nitrosense backlight-timeout [on|off]
+nitrosense usb-charging [on|off]
+nitrosense startup status|disable|restore
+nitrosense persist status|enable|disable|save|apply
+nitrosense status --json
+nitrosense --help
+nitrosense --version
+~~~
 
-Os comandos de modo e ventilação salvam cada ajuste confirmado separadamente para tomada e bateria em `%LOCALAPPDATA%\NitroSense-CLI\preferences`. O atalho **NitroSense CLI - Restore** executa uma vez ao entrar no Windows e encerra. Não há monitoramento contínuo, reaplicação ao desconectar a fonte ou restauração dos ajustes de bateria, USB e teclado. Para conferir o modo sem abrir o aplicativo, execute `nitrosense hardware`.
+Escolha uma alternativa por vez. Omita o valor das opções de dispositivo para consultar. Use quiet ou performance na tomada e eco na bateria. Em fan custom, informe CPU e depois GPU ou um valor único para ambas.
 
-## Testes e remoção
-
-Na pasta do projeto, execute `node --test --test-isolation=none test.cjs bridge.test.cjs device.test.cjs persist.test.cjs tui.test.cjs`. Os testes `.\startup.test.ps1` e `.\device.test.ps1` simulam o Agendador e o WMI. O teste da ponte requer o SDK local da Acer.
-
-Antes de remover o CLI, use `nitrosense persist disable` e, se quiser restaurar a inicialização original, `nitrosense startup restore`. Remova apenas os arquivos do projeto em `%APPDATA%\npm`, incluindo `nitrosense-cli.install.json`. Preserve o aplicativo da Acer e o atalho em WindowsApps.
+Modo e ventoinhas são salvos separadamente para tomada e bateria. A restauração no login aplica as preferências uma vez e encerra. Para desfazer a inicialização do CLI, use `nitrosense persist disable`. Para reativar as tarefas da Acer desativadas pelo CLI, use `nitrosense startup restore`.
