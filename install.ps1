@@ -14,6 +14,7 @@ function New-NitroShortcut([string]$Desktop, [string]$Executable) {
     }
     $link.TargetPath = $Executable
     $link.Arguments = 'tui'
+    $link.IconLocation = "$Executable,0"
     $link.WorkingDirectory = Split-Path -Parent $Executable
     $link.Description = 'NitroSense CLI dashboard'
     $link.Save()
@@ -47,6 +48,7 @@ try {
     Invoke-Checked $cargo @('test','--target-dir',$target)
     Invoke-Checked $cargo @('build','--release','--locked','--target-dir',$target)
     $src = Join-Path $target 'release\nitrosense.exe'
+    & "$PSScriptRoot\embed-icon.ps1" -Executable $src
     Invoke-Checked $src @('--version')
     $dir = Join-Path $env:APPDATA 'npm'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
