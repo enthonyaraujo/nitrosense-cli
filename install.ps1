@@ -1,9 +1,25 @@
 [CmdletBinding()]
-param([switch]$KeepStartup)
+param([switch]$KeepStartup, [switch]$DesktopShortcut)
 $ErrorActionPreference = 'Stop'
 function Invoke-Checked([string]$Program, [string[]]$Options) {
     & $Program @Options
     if ($LASTEXITCODE -ne 0) { throw "$Program $Options failed ($LASTEXITCODE)" }
+}
+function New-NitroShortcut([string]$Desktop, [string]$Executable) {
+    $file = Join-Path $Desktop 'NitroSense CLI.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($file)
+    if ((Test-Path -LiteralPath $file) -and ($link.TargetPath -ne $Executable -or $link.Arguments -ne 'tui')) {
+        throw "Another shortcut already exists at $file"
+    }
+    $link.TargetPath = $Executable
+    $link.Arguments = 'tui'
+    $link.WorkingDirectory = Split-Path -Parent $Executable
+    $link.Description = 'NitroSense CLI dashboard'
+    $link.Save()
+    $saved = $shell.CreateShortcut($file)
+    if ($saved.TargetPath -ne $Executable -or $saved.Arguments -ne 'tui') { throw 'Shortcut verification failed.' }
+    Write-Host "Created $file"
 }
 Push-Location $PSScriptRoot
 try {
@@ -54,6 +70,9 @@ try {
         [Environment]::SetEnvironmentVariable('Path',"$dir;$rest",'User')
     }
     Write-Host "Installed $exe. Open a new terminal and run nitrosense --help."
+    if ($DesktopShortcut) {
+        New-NitroShortcut ([Environment]::GetFolderPath('DesktopDirectory')) $exe
+    }
     if (!$KeepStartup) {
         Invoke-Checked $exe @('startup','disable')
         Invoke-Checked $exe @('persist','enable')
