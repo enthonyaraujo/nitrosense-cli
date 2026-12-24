@@ -91,8 +91,13 @@ pub fn status(acer: &mut impl Acer) -> AppResult<Value> {
     let version = acer.get("version")?;
     let supply = power(&acer.get("power")?)?;
     let mode = Setting::Mode.name(num(&acer.get("mode")?)?);
-    let fan = Setting::Fan.name(num(&acer.get("fan")?["mode"])?);
-    Ok(json!({"service":version, "power":supply, "mode":mode, "fan":fan}))
+    let current = acer.get("fan")?;
+    let fan = Setting::Fan.name(num(&current["mode"])?);
+    let mut state = json!({"service":version, "power":supply, "mode":mode, "fan":fan});
+    if let Some(percent) = crate::fan::manual(&current) {
+        state["fanPreference"] = json!(crate::fan::saved(percent));
+    }
+    Ok(state)
 }
 
 pub fn rpm(acer: &mut impl Acer) -> AppResult<Value> {

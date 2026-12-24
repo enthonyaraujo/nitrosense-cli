@@ -22,6 +22,7 @@ Commands:
   persist apply        Restore preferences for the current power source now
   mode <MODE>          Select quiet, balanced, performance or eco
   fan <SETTING>        Select auto or max
+  fan custom <CPU> [GPU]  RPM targets (1000-8000, step 1000). One value sets both.
 
 Options:
   -h, --help           Show this help
@@ -32,12 +33,15 @@ Examples:
   nitrosense status --json
   nitrosense mode performance
   nitrosense fan auto
+  nitrosense fan custom 4000 5000
   nitrosense hardware
   nitrosense battery-limit on
   nitrosense backlight-timeout off
   nitrosense usb-charging on
 
 Use quiet or performance on AC power and eco on battery.
+Custom tunes percentages using measured RPM. No continuous regulation.
+Press 7 (CPU) or 8 (GPU), adjust with Left/Right, then Enter to apply both.
 Omit on/off or use status to read a device setting.
 Only mode and fan preferences are restored at sign-in.
 Opening the Acer app may restore the saved scenario.

@@ -1,5 +1,6 @@
 mod control;
 mod device;
+mod fan;
 mod persist;
 mod service;
 mod tui;
@@ -16,6 +17,7 @@ const HELP: &str = include_str!("help.txt");
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    Custom([u64; 2]),
     Settings, Device(String,String),
     Help, Version, Tui, Status, Hardware, Rpm, Profiles, Startup(String), Persist(String), Change(Setting,String)
 }
@@ -30,6 +32,8 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["status"] => Ok(Action::Status),
         ["hardware"] => Ok(Action::Hardware),
         ["rpm"] => Ok(Action::Rpm),
+        ["fan","custom",rpm] => Ok(Action::Custom([fan::target(rpm)?; 2])),
+        ["fan","custom",cpu,gpu] => Ok(Action::Custom([fan::target(cpu)?, fan::target(gpu)?])),
         ["profiles"] => Ok(Action::Profiles),
         ["settings"] => Ok(Action::Settings),
         [key] if device::KEYS.contains(key) => Ok(Action::Device(key.to_string(), "status".into())),
@@ -61,13 +65,15 @@ fn render(action: &Action, v: &Value) -> String {
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
         Action::Status => format!("AcerAgentService {}  |  {}\nMode    {}\nFans    {}",
-            label(v,"service"),label(v,"power").to_uppercase(),label(v,"mode"),label(v,"fan")),
+            label(v,"service"),label(v,"power").to_uppercase(),label(v,"mode"),
+            v["fanPreference"].as_str().unwrap_or_else(|| label(v,"fan"))),
         Action::Hardware => format!("Firmware    {} ({})",label(v,"mode"),label(v,"code")),
         Action::Device(..) => device::describe(v),
         Action::Settings => device::KEYS.iter().map(|key| device::describe(&v[*key]))
             .collect::<Vec<_>>().join("\n"),
         Action::Startup(_) | Action::Persist(_) => label(v,"message").to_owned(),
         Action::Rpm => format!("CPU    {}\nGPU    {}",speed(v,"cpu"),speed(v,"gpu")),
+        Action::Custom(_) => label(v,"message").to_owned(),
         Action::Profiles => {
             let mut lines = vec![format!("  {:<28} {:<14} {:<14} {}", "SAVED SCENARIO","AC","BATTERY","FANS")];
             for row in v.as_array().unwrap() {
@@ -110,6 +116,7 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
         Action::Profiles => control::profiles()?,
         Action::Status => control::status(&mut Session::open()?)?,
         Action::Rpm => control::rpm(&mut Session::open()?)?,
+        Action::Custom(rpm) => persist::custom(&mut Session::open()?, *rpm)?,
         Action::Change(setting,target) => persist::remember(&mut Session::open()?, *setting,target)?,
     };
     if matches!(&action, Action::Startup(_)) && result["status"] == "unverified" {

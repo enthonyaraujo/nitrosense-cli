@@ -202,6 +202,90 @@ fn fan_settings_survive_changes() {
     assert_eq!(dev.writes.len(),2);
 }
 
+struct FanMock {
+    device: Device,
+    reject: bool,
+}
+
+impl FanMock {
+    fn new() -> Self {
+        let mut device = Device::new();
+        device.state["fans"] = json!([
+            {"fan_name":"GPU","fan_index":0,"fan_custom_min_speed":0,"fan_custom_max_speed":100},
+            {"fan_name":"CPU","fan_index":0,"fan_custom_min_speed":0,"fan_custom_max_speed":100}
+        ]);
+        device.state["fan"]["custom_fan_data"] = json!([
+            {"fan_name":"CPU","fan_index":0,"fan_custom_auto":1,"fan_custom_speed":30},
+            {"fan_name":"GPU2","fan_index":1,"fan_custom_auto":1,"fan_custom_speed":30},
+            {"fan_name":"GPU","fan_index":0,"fan_custom_auto":1,"fan_custom_speed":30}
+        ]);
+        device.state["rpm"] = json!({"cpu":2000,"gpu":2500});
+        Self {device, reject:false}
+    }
+}
+
+impl Acer for FanMock {
+    fn call(&mut self, op: &str, value: Value) -> control::AppResult<Value> {
+        let result = self.device.call(op, value)?;
+        if op == "set-fan" {
+            let [cpu,gpu] = fan::manual(&self.device.state["fan"]).unwrap();
+            self.device.state["rpm"] = json!({"cpu":cpu*80,"gpu":gpu*60});
+            if self.reject { self.device.state["fan"]["mode"] = json!(0); }
+        }
+        Ok(result)
+    }
+}
+
+#[test]
+fn custom_tunes_each_fan_and_preserves_inactive_rows() {
+    assert_eq!(parse(&["fan","custom","4000"], false), Ok(Action::Custom([4000;2])));
+    assert_eq!(parse(&["fan","custom","4000","5000"], false), Ok(Action::Custom([4000,5000])));
+    assert!(parse(&["fan","custom","4000","4500"], false).is_err());
+    for invalid in ["0","1500","-1000","9000","invalid"] {
+        assert!(parse(&["fan","custom",invalid], false).is_err());
+    }
+    let mut mock = FanMock::new();
+    let unused = mock.device.state["fan"]["custom_fan_data"][1].clone();
+    let result = fan::tune(&mut mock, [4000,5000], "ac", |_| {}).unwrap();
+    assert_eq!(result["withinTolerance"], true);
+    assert_eq!(result["percent"]["cpu"],50);
+    assert_eq!(result["percent"]["gpu"],80);
+    assert_eq!(result["rpm"]["gpu"],4800);
+    assert_eq!(mock.device.state["fan"]["custom_fan_data"][1], unused);
+    let writes = mock.device.writes.len();
+    assert!((1..=3).contains(&writes));
+    fan::tune(&mut mock, [4000,5000], "ac", |_| panic!()).unwrap();
+    assert_eq!(writes, mock.device.writes.len());
+    let mut restored = FanMock::new();
+    fan::restore(&mut restored, label(&result,"preference"), |_| {}).unwrap();
+    assert_eq!(mock.device.state["fan"], restored.device.state["fan"]);
+}
+
+#[test]
+fn custom_reports_unreachable_speed_and_stops_on_rejection() {
+    let mut mock = FanMock::new();
+    let result = fan::tune(&mut mock, [8000;2], "ac", |_| {}).unwrap();
+    assert_eq!(result["withinTolerance"],false);
+    assert_eq!(result["rpm"]["gpu"],6000);
+    let mut rejected = FanMock::new();
+    rejected.reject = true;
+    assert!(fan::tune(&mut rejected,[4000;2],"ac",|_|{}).is_err());
+    assert_eq!(rejected.device.writes.len(),1);
+}
+
+#[test]
+fn custom_rejects_invalid_data_before_writing() {
+    let mut mock = FanMock::new();
+    assert!(fan::restore(&mut mock,"custom 0% 110%",|_|{}).is_err());
+    assert!(fan::tune(&mut mock,[4000;2],"battery",|_|{}).is_err());
+    mock.device.state["rpm"]["gpu"] = Value::Null;
+    assert!(fan::tune(&mut mock,[4000;2],"ac",|_|{}).is_err());
+    mock.device.state["rpm"]["gpu"] = json!(2000);
+    mock.device.state["fans"][0]["fan_custom_max_speed"] = json!(6500);
+    assert!(fan::tune(&mut mock,[4000;2],"ac",|_|{}).is_err());
+    assert!(mock.device.writes.is_empty());
+}
+
 #[test]
 fn saved_scenarios_are_separate() {
     let file = r#"{"Scenario":{"active":0,"profiles":[{"name":"Jogos","opMode":4,"dcMode":1,"fanControl":{"mode":2}}]}}"#;

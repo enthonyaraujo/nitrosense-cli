@@ -1,5 +1,6 @@
 use crate::control::{self, Acer, AppResult, Setting};
 use crate::service::{self, Session};
+use crate::fan;
 use serde_json::{json, Value};
 use std::{fs, io::{ErrorKind, Write}, path::{Path, PathBuf}, thread, time::Duration};
 
@@ -43,6 +44,9 @@ fn check(sdk: &mut impl Acer, expected: &str) -> AppResult<()> {
 }
 
 fn validate(supply: &str, setting: Setting, value: &str) -> AppResult<()> {
+    if setting == Setting::Fan && value.starts_with("custom ") {
+        return fan::parse_saved(value).map(|_| ());
+    }
     let code = setting.code(value)?;
     if setting == Setting::Mode && !control::available(supply,code) {
         return Err(format!("Cannot use {value} on {supply}."));
@@ -66,6 +70,17 @@ pub fn remember(sdk: &mut impl Acer, kind: Setting, target: &str) -> AppResult<V
     remember_at(&directory()?,sdk,kind,target,thread::sleep)
 }
 
+pub fn custom(sdk: &mut impl Acer, rpm: [u64; 2]) -> AppResult<Value> {
+    let dir = directory()?;
+    let supply = source(sdk)?;
+    let mut result = fan::tune(sdk, rpm, supply, thread::sleep)?;
+    check(sdk, supply)?;
+    write(&dir, &format!("{supply}-fan.txt"), crate::label(&result,"preference"))
+        .map_err(|e| format!("Fan settings applied but not saved: {e}"))?;
+    result["savedFor"] = json!(supply);
+    Ok(result)
+}
+
 pub(crate) fn remember_at(dir: &Path, sdk: &mut impl Acer, kind: Setting, target: &str,
                          wait: impl Fn(Duration)) -> AppResult<Value> {
     let supply = source(sdk)?;
@@ -82,10 +97,10 @@ fn snapshot(dir: &Path, sdk: &mut impl Acer) -> AppResult<Value> {
     let state = control::status(sdk)?;
     let supply = crate::label(&state,"power");
     let mode = crate::label(&state,"mode");
-    let fan = crate::label(&state,"fan");
+    let fan = state["fanPreference"].as_str().unwrap_or_else(||crate::label(&state,"fan"));
     validate(supply,Setting::Mode,mode)?;
     validate(supply,Setting::Fan,fan)
-        .map_err(|_|"Custom fan control cannot be saved. Choose auto or max.")?;
+        .map_err(|_|"Unsupported fan configuration. Choose auto, max or a custom target.")?;
     check(sdk,supply)?;
     write(dir,&format!("{supply}-mode.txt"),mode)?;
     write(dir,&format!("{supply}-fan.txt"),fan)?;
@@ -100,7 +115,11 @@ pub(crate) fn apply(dir: &Path, sdk: &mut impl Acer, supply: &str,
     for kind in [Setting::Mode, Setting::Fan] {
         if let Some(value) = saved[kind.key()].as_str() {
             check(sdk,supply)?;
-            control::change(sdk,kind,value,&wait)?;
+            if kind == Setting::Fan && value.starts_with("custom ") {
+                fan::restore(sdk,value,&wait)?;
+            } else {
+                control::change(sdk,kind,value,&wait)?;
+            }
             confirmed.push(format!("{} {value}",kind.key()));
         }
     }
