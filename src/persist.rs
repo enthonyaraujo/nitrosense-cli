@@ -1,12 +1,20 @@
 use crate::control::{self, Acer, AppResult, Setting};
-use crate::service::{self, Session};
 use crate::fan;
+use crate::service::{self, Session};
 use serde_json::{json, Value};
-use std::{fs, io::{ErrorKind, Write}, path::{Path, PathBuf}, thread, time::Duration};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 fn directory() -> AppResult<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is missing.")?;
-    Ok(PathBuf::from(local).join("NitroSense-CLI").join("preferences"))
+    Ok(PathBuf::from(local)
+        .join("NitroSense-CLI")
+        .join("preferences"))
 }
 
 fn read(dir: &Path, name: &str) -> AppResult<Option<String>> {
@@ -19,11 +27,13 @@ fn read(dir: &Path, name: &str) -> AppResult<Option<String>> {
 
 fn write(dir: &Path, name: &str, value: &str) -> AppResult<()> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let temp = dir.join(format!("{name}.{}.tmp",std::process::id()));
+    let temp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&temp).map_err(|e| e.to_string())?;
-    let result = file.write_all(value.as_bytes()).and_then(|_|file.sync_all());
+    let result = file
+        .write_all(value.as_bytes())
+        .and_then(|_| file.sync_all());
     drop(file);
-    if let Err(e) = result.and_then(|_|fs::rename(&temp,dir.join(name))) {
+    if let Err(e) = result.and_then(|_| fs::rename(&temp, dir.join(name))) {
         let _ = fs::remove_file(&temp);
         return Err(e.to_string());
     }
@@ -31,11 +41,20 @@ fn write(dir: &Path, name: &str, value: &str) -> AppResult<()> {
 }
 
 pub fn portuguese() -> bool {
-    directory().and_then(|dir| read(&dir, "language.txt")).ok().flatten().as_deref() == Some("pt-BR")
+    directory()
+        .and_then(|dir| read(&dir, "language.txt"))
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("pt-BR")
 }
 
 pub fn save_language(pt: bool) -> AppResult<()> {
-    write(&directory()?, "language.txt", if pt { "pt-BR" } else { "en" })
+    write(
+        &directory()?,
+        "language.txt",
+        if pt { "pt-BR" } else { "en" },
+    )
 }
 
 fn source(sdk: &mut impl Acer) -> AppResult<&'static str> {
@@ -47,7 +66,9 @@ fn source(sdk: &mut impl Acer) -> AppResult<&'static str> {
 }
 
 fn check(sdk: &mut impl Acer, expected: &str) -> AppResult<()> {
-    if source(sdk)? != expected { return Err("Power source changed. Check status and retry.".into()); }
+    if source(sdk)? != expected {
+        return Err("Power source changed. Check status and retry.".into());
+    }
     Ok(())
 }
 
@@ -56,7 +77,7 @@ fn validate(supply: &str, setting: Setting, value: &str) -> AppResult<()> {
         return fan::parse_saved(value).map(|_| ());
     }
     let code = setting.code(value)?;
-    if setting == Setting::Mode && !control::available(supply,code) {
+    if setting == Setting::Mode && !control::available(supply, code) {
         return Err(format!("Cannot use {value} on {supply}."));
     }
     Ok(())
@@ -66,8 +87,8 @@ fn profile(dir: &Path, supply: &str) -> AppResult<Value> {
     let mut saved = json!({});
     for kind in [Setting::Mode, Setting::Fan] {
         let key = kind.key();
-        if let Some(value) = read(dir,&format!("{supply}-{key}.txt"))? {
-            validate(supply,kind,&value)?;
+        if let Some(value) = read(dir, &format!("{supply}-{key}.txt"))? {
+            validate(supply, kind, &value)?;
             saved[key] = Value::String(value);
         }
     }
@@ -75,7 +96,7 @@ fn profile(dir: &Path, supply: &str) -> AppResult<Value> {
 }
 
 pub fn remember(sdk: &mut impl Acer, kind: Setting, target: &str) -> AppResult<Value> {
-    remember_at(&directory()?,sdk,kind,target,thread::sleep)
+    remember_at(&directory()?, sdk, kind, target, thread::sleep)
 }
 
 pub fn custom(sdk: &mut impl Acer, rpm: [u64; 2]) -> AppResult<Value> {
@@ -83,73 +104,98 @@ pub fn custom(sdk: &mut impl Acer, rpm: [u64; 2]) -> AppResult<Value> {
     let supply = source(sdk)?;
     let mut result = fan::tune(sdk, rpm, supply, thread::sleep)?;
     check(sdk, supply)?;
-    write(&dir, &format!("{supply}-fan.txt"), crate::label(&result,"preference"))
-        .map_err(|e| format!("Fan settings applied but not saved: {e}"))?;
+    write(
+        &dir,
+        &format!("{supply}-fan.txt"),
+        crate::label(&result, "preference"),
+    )
+    .map_err(|e| format!("Fan settings applied but not saved: {e}"))?;
     result["savedFor"] = json!(supply);
     Ok(result)
 }
 
-pub(crate) fn remember_at(dir: &Path, sdk: &mut impl Acer, kind: Setting, target: &str,
-                         wait: impl Fn(Duration)) -> AppResult<Value> {
+pub(crate) fn remember_at(
+    dir: &Path,
+    sdk: &mut impl Acer,
+    kind: Setting,
+    target: &str,
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
     let supply = source(sdk)?;
-    validate(supply,kind,target)?;
-    let mut result = control::change(sdk,kind,target,wait)?;
-    check(sdk,supply)?;
-    write(dir,&format!("{supply}-{}.txt",kind.key()),target)
-        .map_err(|e|format!("Acer confirmed the setting, but saving failed: {e}"))?;
+    validate(supply, kind, target)?;
+    let mut result = control::change(sdk, kind, target, wait)?;
+    check(sdk, supply)?;
+    write(dir, &format!("{supply}-{}.txt", kind.key()), target)
+        .map_err(|e| format!("Acer confirmed the setting, but saving failed: {e}"))?;
     result["savedFor"] = json!(supply);
     Ok(result)
 }
 
 fn snapshot(dir: &Path, sdk: &mut impl Acer) -> AppResult<Value> {
     let state = control::status(sdk)?;
-    let supply = crate::label(&state,"power");
-    let mode = crate::label(&state,"mode");
-    let fan = state["fanPreference"].as_str().unwrap_or_else(||crate::label(&state,"fan"));
-    validate(supply,Setting::Mode,mode)?;
-    validate(supply,Setting::Fan,fan)
-        .map_err(|_|"Unsupported fan configuration. Choose auto, max or a custom target.")?;
-    check(sdk,supply)?;
-    write(dir,&format!("{supply}-mode.txt"),mode)?;
-    write(dir,&format!("{supply}-fan.txt"),fan)?;
+    let supply = crate::label(&state, "power");
+    let mode = crate::label(&state, "mode");
+    let fan = state["fanPreference"]
+        .as_str()
+        .unwrap_or_else(|| crate::label(&state, "fan"));
+    validate(supply, Setting::Mode, mode)?;
+    validate(supply, Setting::Fan, fan)
+        .map_err(|_| "Unsupported fan configuration. Choose auto, max or a custom target.")?;
+    check(sdk, supply)?;
+    write(dir, &format!("{supply}-mode.txt"), mode)?;
+    write(dir, &format!("{supply}-fan.txt"), fan)?;
     Ok(json!({"source":supply,"mode":mode,"fan":fan,
         "message":format!("Saved {supply}: {mode}, fan {fan}.")}))
 }
 
-pub(crate) fn apply(dir: &Path, sdk: &mut impl Acer, supply: &str,
-                    wait: impl Fn(Duration)) -> AppResult<Value> {
-    let mut saved = profile(dir,supply)?;
+pub(crate) fn apply(
+    dir: &Path,
+    sdk: &mut impl Acer,
+    supply: &str,
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
+    let mut saved = profile(dir, supply)?;
     let mut confirmed = vec![];
     for kind in [Setting::Mode, Setting::Fan] {
         if let Some(value) = saved[kind.key()].as_str() {
-            check(sdk,supply)?;
+            check(sdk, supply)?;
             if kind == Setting::Fan && value.starts_with("custom ") {
-                fan::restore(sdk,value,&wait)?;
+                fan::restore(sdk, value, &wait)?;
             } else {
-                control::change(sdk,kind,value,&wait)?;
+                control::change(sdk, kind, value, &wait)?;
             }
-            confirmed.push(format!("{} {value}",kind.key()));
+            confirmed.push(format!("{} {value}", kind.key()));
         }
     }
-    let msg = if confirmed.is_empty() { format!("No preferences for {supply}. Nothing to restore.") }
-              else { format!("Verified {supply}: {}.",confirmed.join(", ")) };
+    let msg = if confirmed.is_empty() {
+        format!("No preferences for {supply}. Nothing to restore.")
+    } else {
+        format!("Verified {supply}: {}.", confirmed.join(", "))
+    };
     saved["source"] = json!(supply);
     saved["message"] = json!(msg);
     Ok(saved)
 }
 
 fn restore(dir: &Path) -> AppResult<Value> {
-    if !["ac-mode.txt","ac-fan.txt","battery-mode.txt","battery-fan.txt"].iter()
-        .any(|name|dir.join(name).exists()) {
+    if ![
+        "ac-mode.txt",
+        "ac-fan.txt",
+        "battery-mode.txt",
+        "battery-fan.txt",
+    ]
+    .iter()
+    .any(|name| dir.join(name).exists())
+    {
         return Ok(json!({"message":"No preferences saved. Nothing to restore."}));
     }
     // Retry startup only. Never resend a write after a timeout or a reversion.
     let mut failure = String::new();
-    for seconds in [0,2,5,10] {
+    for seconds in [0, 2, 5, 10] {
         thread::sleep(Duration::from_secs(seconds));
         let mut sdk = Session::open()?;
         match source(&mut sdk) {
-            Ok(supply) => return apply(dir,&mut sdk,supply,thread::sleep),
+            Ok(supply) => return apply(dir, &mut sdk, supply, thread::sleep),
             Err(err) => failure = err,
         }
     }
@@ -158,27 +204,41 @@ fn restore(dir: &Path) -> AppResult<Value> {
 
 fn describe(profile: &Value) -> String {
     let field = |key: &str| profile[key].as_str().unwrap_or("--");
-    format!("mode {} | fan {}", field("mode"),field("fan"))
+    format!("mode {} | fan {}", field("mode"), field("fan"))
 }
 
 pub fn run(operation: &str) -> AppResult<Value> {
     let dir = directory()?;
-    if operation == "save" { return snapshot(&dir,&mut Session::open()?); }
+    if operation == "save" {
+        return snapshot(&dir, &mut Session::open()?);
+    }
     if operation == "apply" {
         let result = restore(&dir);
         match &result {
-            Ok(v) => write(&dir,"last-restore.txt",crate::label(v,"message"))?,
-            Err(e) => { let _ = write(&dir,"last-restore.txt",&format!("Failed: {e}")); }
+            Ok(v) => write(&dir, "last-restore.txt", crate::label(v, "message"))?,
+            Err(e) => {
+                let _ = write(&dir, "last-restore.txt", &format!("Failed: {e}"));
+            }
         }
         return result;
     }
     let mut data = service::login(operation)?;
-    let ac = profile(&dir,"ac")?;
-    let battery = profile(&dir,"battery")?;
-    let last = read(&dir,"last-restore.txt")?;
-    let enabled = if data["enabled"] == true {"enabled"} else {"disabled"};
-    let mut message = format!("Login restore: {enabled}\nAC       {}\nBattery  {}",describe(&ac),describe(&battery));
-    if let Some(s) = &last { message.push_str(&format!("\nLast restore: {s}")); }
+    let ac = profile(&dir, "ac")?;
+    let battery = profile(&dir, "battery")?;
+    let last = read(&dir, "last-restore.txt")?;
+    let enabled = if data["enabled"] == true {
+        "enabled"
+    } else {
+        "disabled"
+    };
+    let mut message = format!(
+        "Login restore: {enabled}\nAC       {}\nBattery  {}",
+        describe(&ac),
+        describe(&battery)
+    );
+    if let Some(s) = &last {
+        message.push_str(&format!("\nLast restore: {s}"));
+    }
     if ac == json!({}) && battery == json!({}) {
         message.push_str("\nNo preferences yet. Run nitrosense persist save or set a mode or fan.");
     }

@@ -9,9 +9,10 @@ fn number(v: &Value) -> Option<u64> {
 }
 
 fn find(rows: &[Value], name: &str, index: u64) -> AppResult<usize> {
-    let mut matches = rows.iter().enumerate().filter(|(_, row)| {
-        row["fan_name"] == name && number(&row["fan_index"]) == Some(index)
-    });
+    let mut matches = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row["fan_name"] == name && number(&row["fan_index"]) == Some(index));
     match (matches.next(), matches.next()) {
         (Some((i, _)), None) => Ok(i),
         _ => Err(format!("Missing or ambiguous {name} fan.")),
@@ -27,7 +28,9 @@ struct Channel {
 
 fn channels(caps: &Value, current: &Value) -> AppResult<[Channel; 2]> {
     let supported = caps.as_array().ok_or("Missing Acer fan capabilities.")?;
-    let rows = current["custom_fan_data"].as_array().ok_or("Missing fan data.")?;
+    let rows = current["custom_fan_data"]
+        .as_array()
+        .ok_or("Missing fan data.")?;
     let channel = |name| -> AppResult<Channel> {
         let cap = &supported[find(supported, name, 0)?];
         let row = find(rows, name, 0)?;
@@ -42,11 +45,15 @@ fn channels(caps: &Value, current: &Value) -> AppResult<[Channel; 2]> {
 }
 
 pub fn manual(fan: &Value) -> Option<[u64; 2]> {
-    if number(&fan["mode"])? != 2 { return None; }
+    if number(&fan["mode"])? != 2 {
+        return None;
+    }
     let rows = fan["custom_fan_data"].as_array()?;
     let read = |name| {
         let row = &rows[find(rows, name, 0).ok()?];
-        if number(&row["fan_custom_auto"])? != 0 { return None; }
+        if number(&row["fan_custom_auto"])? != 0 {
+            return None;
+        }
         number(&row["fan_custom_speed"]).filter(|&p| p <= 100)
     };
     Some([read("CPU")?, read("GPU")?])
@@ -87,7 +94,9 @@ const TOLERANCE: u64 = 250;
 const FLOOR: u64 = 30;
 
 pub fn target(s: &str) -> AppResult<u64> {
-    s.parse::<u64>().ok().filter(|rpm| (STEP..=LAST).contains(rpm) && rpm % STEP == 0)
+    s.parse::<u64>()
+        .ok()
+        .filter(|rpm| (STEP..=LAST).contains(rpm) && rpm % STEP == 0)
         .ok_or_else(|| "Use a target from 1000 to 8000 RPM in steps of 1000.".into())
 }
 
@@ -97,8 +106,16 @@ pub fn saved(speeds: [u64; 2]) -> String {
 
 pub fn parse_saved(value: &str) -> AppResult<[u64; 2]> {
     let bad = "Invalid saved custom fan speeds.";
-    let (cpu, gpu) = value.strip_prefix("custom ").and_then(|s| s.split_once(' ')).ok_or(bad)?;
-    let parse = |s: &str| s.strip_suffix('%')?.parse::<u64>().ok().filter(|p| (FLOOR..=100).contains(p));
+    let (cpu, gpu) = value
+        .strip_prefix("custom ")
+        .and_then(|s| s.split_once(' '))
+        .ok_or(bad)?;
+    let parse = |s: &str| {
+        s.strip_suffix('%')?
+            .parse::<u64>()
+            .ok()
+            .filter(|p| (FLOOR..=100).contains(p))
+    };
     Ok([parse(cpu).ok_or(bad)?, parse(gpu).ok_or(bad)?])
 }
 
@@ -112,22 +129,39 @@ pub fn restore(sdk: &mut impl Acer, value: &str, wait: impl Fn(Duration)) -> App
 
 fn readings(sdk: &mut impl Acer) -> AppResult<[u64; 2]> {
     let data = control::rpm(sdk)?;
-    let read = |name: &str| data[name].as_u64().filter(|v| (1..=20000).contains(v))
-        .ok_or_else(|| format!("No valid {name} RPM. Check fans or select auto."));
+    let read = |name: &str| {
+        data[name]
+            .as_u64()
+            .filter(|v| (1..=20000).contains(v))
+            .ok_or_else(|| format!("No valid {name} RPM. Check fans or select auto."))
+    };
     Ok([read("cpu")?, read("gpu")?])
 }
 
 // Estimate a local correction from actual telemetry. Stop at the device limits,
 // never retry a rejected command and never install a resident fan controller.
 fn adjust(percent: u64, actual: u64, target: u64, fan: Channel) -> u64 {
-    if actual.abs_diff(target) <= TOLERANCE { return percent; }
+    if actual.abs_diff(target) <= TOLERANCE {
+        return percent;
+    }
     let delta = (percent * actual.abs_diff(target) / actual).clamp(1, 20);
-    let value = if actual < target { percent + delta } else { percent.saturating_sub(delta) };
+    let value = if actual < target {
+        percent + delta
+    } else {
+        percent.saturating_sub(delta)
+    };
     value.clamp(fan.min.max(FLOOR), fan.max)
 }
 
-pub fn tune(sdk: &mut impl Acer, rpm: [u64; 2], supply: &str, wait: impl Fn(Duration)) -> AppResult<Value> {
-    for value in rpm { target(&value.to_string())?; }
+pub fn tune(
+    sdk: &mut impl Acer,
+    rpm: [u64; 2],
+    supply: &str,
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
+    for value in rpm {
+        target(&value.to_string())?;
+    }
     let mut current = sdk.get("fan")?;
     if !matches!(number(&current["mode"]), Some(0..=2)) {
         return Err("Unknown fan mode. No change made.".into());
@@ -148,12 +182,19 @@ pub fn tune(sdk: &mut impl Acer, rpm: [u64; 2], supply: &str, wait: impl Fn(Dura
             adjust(fan.max, measured[i], rpm[i], fan)
         } else {
             // Start from the upper half of the range when leaving automatic control.
-            if measured[i] < rpm[i] { 80 } else { 60 }
-        }.clamp(fan.min.max(FLOOR), fan.max);
+            if measured[i] < rpm[i] {
+                80
+            } else {
+                60
+            }
+        }
+        .clamp(fan.min.max(FLOOR), fan.max);
     }
 
     for attempt in 0..3 {
-        if manual(&current) == Some(percentages) { break; }
+        if manual(&current) == Some(percentages) {
+            break;
+        }
         if control::power(&sdk.get("power")?)? != supply {
             return Err("Power source changed. Check fan status.".into());
         }
@@ -162,13 +203,20 @@ pub fn tune(sdk: &mut impl Acer, rpm: [u64; 2], supply: &str, wait: impl Fn(Dura
         }
         current = send(sdk, &current, &layout, percentages, &wait)?;
         measured = readings(sdk)?;
-        if attempt == 2 { break; }
+        if attempt == 2 {
+            break;
+        }
         layout = channels(&caps, &current)?;
         let next = std::array::from_fn(|i| adjust(percentages[i], measured[i], rpm[i], layout[i]));
-        if next == percentages { break; }
+        if next == percentages {
+            break;
+        }
         percentages = next;
     }
-    let close = measured.iter().zip(rpm).all(|(v,t)| v.abs_diff(t) <= TOLERANCE);
+    let close = measured
+        .iter()
+        .zip(rpm)
+        .all(|(v, t)| v.abs_diff(t) <= TOLERANCE);
     Ok(json!({
         "setting":"fan", "current":"custom", "changed":original!=Some(percentages),
         "targetRpm":{"cpu":rpm[0],"gpu":rpm[1]}, "withinTolerance":close, "preference":saved(percentages),
