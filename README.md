@@ -2,11 +2,12 @@
 
 **English** · [Português do Brasil](README.pt-BR.md)
 
-Control an Acer Nitro ANV15-51 from a Windows terminal. Version 0.3.0 uses Rust and the Windows WMI/ACPI interfaces. Hardware control works without Node.js, the Acer SDK, the NitroSense app or its services. Windows PowerShell handles installation, shortcuts and legacy startup tasks.
+Version 0.4.0 identifies Acer Nitro laptops and enables hardware control through verified profiles. The Rust WMI/ACPI backend works without Node.js, the Acer SDK, the NitroSense app or its services. Windows PowerShell handles inventory, installation, shortcuts and legacy startup tasks.
 
 ## Compatibility and setup
 
-- Windows x64 and **Nitro ANV15-51 with BIOS V1.60**. The CLI rejects other model and BIOS combinations.
+- Windows x64. The catalog covers 60 names found in Acer packages. Hardware control is verified for **Nitro ANV15-51, Sportage_RTH board, BIOS V1.60**. On other configurations the dashboard opens in inventory mode without elevation or enabling login restore.
+- Use `nitrosense detect --json` to inspect hardware identity, PCI IDs, WMI instances and signatures. A `match` in `interfaceEvidence` confirms expected methods only. Firmware command semantics require independent testing. If `issues` reports restricted access, retry in an elevated terminal. See the [model investigation (Portuguese)](docs/compatibilidade-nitrosense.md).
 - Performance mode requires the NVIDIA driver with NVML and the verified RTX 3050 Laptop 6 GB (PCI 25AC, subsystem 171E1025).
 - Run `dist\NitroSense-CLI-Setup.exe` or use `dist\nitrosense.exe` directly. Use an administrator terminal for hardware commands. The dashboard and login shortcut may request Windows administrator approval.
 - Per-user installation keeps the existing `%APPDATA%\npm\nitrosense.exe` path for compatibility. Close the dashboard before upgrading or uninstalling. Setup stops the power monitor automatically and restarts it after an upgrade if it was running. Removal keeps saved preferences.
@@ -15,6 +16,9 @@ Control an Acer Nitro ANV15-51 from a Windows terminal. Version 0.3.0 uses Rust 
 ## Usage
 
 ~~~powershell
+nitrosense models
+nitrosense detect
+nitrosense detect --json
 nitrosense tui
 nitrosense status --json
 nitrosense hardware
