@@ -134,6 +134,41 @@ impl Dashboard {
             "V15: both fans must report positive RPM." => {
                 "As duas ventoinhas devem indicar RPM positivo."
             }
+            "Hardware busy. Try again." => "Hardware ocupado. Tente novamente.",
+            "Power monitor is stopping. Try again." => {
+                "O monitor está encerrando. Tente novamente."
+            }
+            "Stop the older power monitor with 'nitrosense power stop' and retry."
+            | "Stop the older power monitor before applying Performance." => {
+                "Monitor antigo. Execute nitrosense power stop e tente de novo."
+            }
+            "Mode unavailable on this power source." => "Modo indisponível nesta fonte de energia.",
+            "AC disconnected during performance change." => {
+                "Fonte desconectada durante a ativação de Desempenho."
+            }
+            "Power source changed. Check status and retry."
+            | "V15: power source changed. Check status."
+            | "V15: power source changed before applying preferences."
+            | "Power changed during V15 check." => {
+                "A fonte mudou. Pressione R antes de tentar de novo."
+            }
+            "Battery calibration is active or unknown." => {
+                "Calibração da bateria ativa ou desconhecida."
+            }
+            "Cannot preserve unknown USB cutoff." => {
+                "Limite de corte USB desconhecido. Alteração bloqueada."
+            }
+            "V15: unrecognized keyboard layout." => {
+                "Teclado não reconhecido. Temporizador indisponível."
+            }
+            "NVIDIA NVML is unavailable." => "NVML indisponível. Verifique o driver NVIDIA.",
+            "NVIDIA denied access. Use an administrator terminal." => {
+                "Acesso negado pela NVIDIA. Execute como administrador."
+            }
+            "Existing GPU offsets are not owned by this monitor."
+            | "Exit the external overclock before switching modes." => {
+                "Desative o overclock externo antes de mudar o modo."
+            }
             "V15: mode and fans are saved per power source." => {
                 "V15: modo e ventoinhas salvos por fonte de energia."
             }
@@ -245,7 +280,7 @@ impl Dashboard {
                     .replace("Saved for ac.", "Salvo para tomada.")
                     .replace("Saved for battery.", "Salvo para bateria.")
                     .replace("Current session only.", "Sem salvar.")
-                    .replace("Verified after 3 s.", "Verificado após 3 s.")
+                    .replace("Read only.", "Somente leitura.")
                     .replace("no 30 s timeout", "sem temporizador")
                     .replace("unknown cutoff", "limite desconhecido")
                     .replace("cutoff ", "limite ");
@@ -281,10 +316,17 @@ impl Dashboard {
     }
 
     fn manual_available(&self) -> bool {
-        !self.basic
-            || self.state["basicFans"]
+        if self.basic {
+            self.state["basicFans"]
                 .as_array()
                 .is_some_and(|modes| modes.iter().any(|m| m == "custom"))
+        } else {
+            ["cpu", "gpu"].iter().all(|key| {
+                self.speeds[*key]
+                    .as_u64()
+                    .is_some_and(|n| (1..=20000).contains(&n))
+            })
+        }
     }
 
     fn fan_targets(&self) -> [u64; 2] {
@@ -429,14 +471,14 @@ impl Dashboard {
     }
 
     fn apply(&mut self) -> AppResult<String> {
+        if self.custom_selected() && !self.manual_available() {
+            return Err("Manual control requires two positive RPM readings.".into());
+        }
         if self.basic && !self.device_page {
             if self.state["access"] != "v15-basic" {
                 return Err("Some readings unavailable. Press R to retry.".into());
             }
             let (action, result) = if self.custom_selected() {
-                if !self.manual_available() {
-                    return Err("Manual control requires two positive RPM readings.".into());
-                }
                 let rpm = self.fan_targets();
                 self.targets = Some(rpm);
                 (Action::Custom(rpm), crate::v15::custom(rpm))
@@ -497,6 +539,9 @@ impl Dashboard {
         self.state = control::status(&mut hw).unwrap_or_default();
         self.speeds = control::rpm(&mut hw).unwrap_or_default();
         self.firmware.clear();
+        if self.custom_selected() && !self.manual_available() {
+            self.selected = 4;
+        }
         Ok(render(&action, &result?))
     }
 
@@ -969,6 +1014,40 @@ mod tests {
         }
     }
     use std::sync::mpsc;
+
+    #[test]
+    fn full_dashboard_blocks_manual_on_missing_or_invalid_rpm() {
+        for rpm in [Value::Null, json!(0), json!(20001)] {
+            let mut ui = Dashboard {
+                speeds: json!({"cpu":3500,"gpu":rpm}),
+                ..Dashboard::default()
+            };
+            ui.navigate(KeyCode::Char('7'));
+            assert!(!ui.custom_selected());
+            ui.selected = CUSTOM;
+            assert!(ui.apply().unwrap_err().contains("positive RPM"));
+        }
+    }
+
+    #[test]
+    fn portuguese_feedback_covers_monitor_errors_and_read_only_settings() {
+        let mut ui = Dashboard {
+            pt: true,
+            ..Dashboard::default()
+        };
+        ui.message = "Mode unavailable on this power source.".into();
+        assert_eq!(
+            ui.status_text(),
+            "Modo indisponível nesta fonte de energia."
+        );
+        ui.message = "Power monitor is stopping. Try again.".into();
+        assert!(ui.status_text().contains("encerrando"));
+        ui.message = "usb-charging: off (unknown cutoff) | Read only.".into();
+        assert_eq!(
+            ui.status_text(),
+            "Carga USB: desligado (limite desconhecido) | Somente leitura."
+        );
+    }
 
     #[test]
     fn language_switch_preserves_dashboard_state() {
