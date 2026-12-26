@@ -221,6 +221,9 @@ fn describe(profile: &Value) -> String {
 }
 
 pub fn run(operation: &str) -> AppResult<Value> {
+    if matches!(operation, "apply" | "enable" | "save") {
+        crate::hardware::model::require_profile()?;
+    }
     let dir = directory()?;
     if operation == "save" {
         return snapshot(&dir, &mut Session::open()?);

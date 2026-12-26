@@ -1,8 +1,10 @@
-NitroSense CLI  |  Acer Nitro ANV15-51
+NitroSense CLI  |  Acer Nitro
 
 Usage: nitrosense [COMMAND] [--json]
 
 Commands:
+  detect               Identify this computer and inspect WMI signatures
+  models               List catalog evidence and verified BIOS versions
   tui                  Open the interactive dashboard (default)
   status               Show power, mode, fans and temperatures
   hardware             Read the firmware mode via WMI
@@ -44,7 +46,8 @@ Examples:
   nitrosense usb-charging on
 
 Use quiet or performance on AC power and eco on battery.
-Use an administrator terminal. Requires ANV15-51 BIOS V1.60.
+Inventory works without a verified control profile. See detect --json.
+Hardware control requires an administrator terminal and a verified profile.
 Performance requires the tested RTX 3050 6 GB and NVIDIA NVML.
 Performance uses +100 MHz on GPU P0. Switch to balanced to reset it.
 Custom tunes percentages using measured RPM. No continuous regulation.

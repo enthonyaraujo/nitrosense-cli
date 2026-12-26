@@ -58,7 +58,7 @@ fn check(status: i32) -> AppResult<()> {
 }
 
 impl Gpu {
-    pub fn open() -> AppResult<Self> {
+    pub fn open(profile: &super::model::Profile) -> AppResult<Self> {
         unsafe {
             let name: Vec<_> = "nvml.dll\0".encode_utf16().collect();
             let handle = LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -108,7 +108,7 @@ impl Gpu {
             check(get(0, &mut gpu.device))?;
             let mut info = Pci::default();
             check(pci(gpu.device, &mut info))?;
-            if info.id != 0x25ac10de || info.subsystem != 0x171e1025 {
+            if (info.id, info.subsystem) != profile.gpu {
                 return Err(format!(
                     "Unverified NVIDIA GPU {:08X}/{:08X}.",
                     info.id, info.subsystem

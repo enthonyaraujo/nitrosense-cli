@@ -10,6 +10,7 @@ mod tests;
 mod tui;
 
 use control::{AppResult, Setting};
+use hardware::model;
 use serde_json::{json, Value};
 use service::Session;
 use std::io::IsTerminal;
@@ -19,6 +20,8 @@ const HELP: &str = include_str!("help.txt");
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    Detect,
+    Models,
     DirectMode(String),
     Power(String),
     Custom([u64; 2]),
@@ -44,6 +47,8 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["help" | "-h" | "--help"] => Ok(Action::Help),
         ["--version" | "-V"] => Ok(Action::Version),
         ["status"] => Ok(Action::Status),
+        ["detect"] => Ok(Action::Detect),
+        ["models"] => Ok(Action::Models),
         ["hardware"] => Ok(Action::Hardware),
         ["rpm"] => Ok(Action::Rpm),
         ["fan", "custom", rpm] => Ok(Action::Custom([fan::target(rpm)?; 2])),
@@ -101,6 +106,8 @@ fn temperature(state: &Value, key: &str) -> String {
 
 fn render(action: &Action, v: &Value) -> String {
     match action {
+        Action::Detect => model::describe(v, persist::portuguese()),
+        Action::Models => model::list_text(v),
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
         Action::Status => format!(
@@ -187,21 +194,31 @@ fn render(action: &Action, v: &Value) -> String {
 fn run(args: &[&str], machine: bool) -> AppResult<()> {
     let action = parse(args, machine)?;
     let result = match &action {
+        Action::Detect => model::detect()?,
+        Action::Models => model::models(),
         Action::Help => json!({"help":HELP.trim_end()}),
         Action::Version => json!({"version":env!("CARGO_PKG_VERSION")}),
         Action::Tui => {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err("A terminal is required. Use 'nitrosense --help' for commands.".into());
             }
+            let Ok(profile) = model::require_profile() else {
+                return tui::inventory().map_err(|e| e.to_string());
+            };
             if service::request_admin(false)? {
                 return Ok(());
             }
-            return tui::run().map_err(|e| e.to_string());
+            return tui::run(profile.model).map_err(|e| e.to_string());
         }
         Action::Hardware => service::hardware()?,
         Action::Settings => device::settings(),
         Action::Device(key, op) => device::execute(key, op)?,
-        Action::Startup(operation) => service::startup(operation)?,
+        Action::Startup(operation) => {
+            if operation == "disable" {
+                model::require_profile()?;
+            }
+            service::startup(operation)?
+        }
         Action::Persist(operation) => persist::run(operation)?,
         Action::Power(operation) => power::command(operation)?,
         Action::Profiles => control::profiles()?,
@@ -235,13 +252,16 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
 fn main() -> ExitCode {
     let mut argv: Vec<_> = std::env::args().skip(1).collect();
     if argv == ["--power-worker"] {
-        return if power::worker().is_ok() {
+        return if model::require_profile().is_ok() && power::worker().is_ok() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         };
     }
     if argv == ["--login"] {
+        if model::require_profile().is_err() {
+            return ExitCode::SUCCESS;
+        }
         return match service::request_admin(true) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) if persist::run("apply").is_ok() => ExitCode::SUCCESS,

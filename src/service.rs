@@ -6,6 +6,22 @@ use std::thread;
 
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
 
+pub fn inventory() -> AppResult<Value> {
+    let output = command(POWERSHELL)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../tools/inventory-nitro.ps1"),
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("Windows inventory failed. Check Windows PowerShell and CIM access.".into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| "Invalid Windows inventory response.".into())
+}
+
 pub fn hardware() -> AppResult<Value> {
     control::decode_wmi(Session::open()?.mode()? << 8)
 }

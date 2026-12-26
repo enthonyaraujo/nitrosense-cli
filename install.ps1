@@ -156,7 +156,12 @@ try {
     }
     # Preserve the previous login choice when upgrading the managed executable.
     $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
-    if ($KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
+    $control = (Invoke-Checked $exe @('detect','--json') | ConvertFrom-Json).access -eq 'profile'
+    if (!$control) {
+        Write-Host (Get-SetupText 'Inventory only. Login restore will not be enabled.' 'Somente diagnóstico. A restauração no login não será ativada.')
+        $restartMonitor = $false
+    }
+    if ($control -and $KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($login)
         if ($link.TargetPath -eq $exe -and $link.Arguments -eq 'persist apply') {
             Invoke-Checked $exe @('persist','enable') | Out-Null
@@ -167,7 +172,7 @@ try {
         & $exe profiles --json | Out-Null
         if ($LASTEXITCODE) { Write-Warning 'Could not import Acer scenarios. Run nitrosense profiles to retry.' }
     }
-    if (!$KeepStartup) {
+    if ($control -and !$KeepStartup) {
         Invoke-Checked $exe @('persist','enable') | Out-Null
     }
     if ($Packaged) {

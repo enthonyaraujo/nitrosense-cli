@@ -171,12 +171,13 @@ impl Reply {
 }
 
 pub struct Wmi {
+    instance: String,
     svc: Com<IWbemServices>,
     // Must outlive the service pointer, including during unwinding.
     _apt: Apartment,
 }
 impl Wmi {
-    pub fn open() -> AppResult<Self> {
+    pub fn open(instance: &str) -> AppResult<Self> {
         unsafe {
             let hr = CoInitializeEx(null_mut(), 0);
             if hr < 0 {
@@ -209,12 +210,16 @@ impl Wmi {
                 CoSetProxyBlanket(svc.0 as _, 10, 0, null_mut(), 3, 3, null_mut(), 0),
                 "WMI security",
             )?;
-            Ok(Self { svc, _apt: apt })
+            Ok(Self {
+                instance: instance.replace('\\', r"\\"),
+                svc,
+                _apt: apt,
+            })
         }
     }
 
     pub fn invoke(&self, class: &str, method: &str, args: &[(&str, Input)]) -> AppResult<Reply> {
-        let path = Bstr::new(&format!(r#"{class}.InstanceName="ACPI\\PNP0C14\\APGe_0""#))?;
+        let path = Bstr::new(&format!(r#"{class}.InstanceName="{}""#, self.instance))?;
         let key = Bstr::new(class)?;
         let name = Bstr::new(method)?;
         unsafe {

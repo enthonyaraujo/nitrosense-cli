@@ -1,4 +1,5 @@
 mod gpu;
+pub mod model;
 mod settings;
 mod wmi;
 
@@ -64,17 +65,17 @@ fn behavior_word(mode: u64) -> AppResult<u64> {
 }
 
 pub struct Session {
+    profile: &'static model::Profile,
     wmi: Wmi,
     _lock: crate::power::Lock,
 }
 impl Session {
     pub fn open() -> AppResult<Self> {
-        if bios("SystemProductName")? != "Nitro ANV15-51" || bios("BIOSVersion")? != "V1.60" {
-            return Err("This build requires a Nitro ANV15-51 with BIOS V1.60.".into());
-        }
+        let profile = model::require_profile()?;
         let lock = crate::power::Lock::hardware()?;
         Ok(Self {
-            wmi: Wmi::open()?,
+            profile,
+            wmi: Wmi::open(profile.instance)?,
             _lock: lock,
         })
     }
@@ -164,7 +165,7 @@ impl Session {
         let before = self.mode()?;
         let owned = crate::power::owns_offset();
         let gpu = if before == 4 || target == 4 || owned {
-            Some(Gpu::open()?)
+            Some(Gpu::open(self.profile)?)
         } else {
             None
         };
@@ -221,7 +222,7 @@ impl Session {
     }
     pub fn leave_performance(&self) -> AppResult<()> {
         let reset = if crate::power::owns_offset() {
-            Gpu::open().and_then(|gpu| gpu.performance(false))
+            Gpu::open(self.profile).and_then(|gpu| gpu.performance(false))
         } else {
             Ok(())
         };
@@ -249,7 +250,7 @@ impl Acer for Session {
             return Err("Mode unavailable on this power source.".into());
         }
         crate::power::ensure()?;
-        if code == 4 && self.mode()? == 4 && Gpu::open()?.mhz()? == 100 {
+        if code == 4 && self.mode()? == 4 && Gpu::open(self.profile)?.mhz()? == 100 {
             crate::power::mark_offset(true)?;
         } else if code != 4 && crate::power::owns_offset() && self.mode()? == code {
             self.leave_performance()?;
@@ -257,7 +258,7 @@ impl Acer for Session {
         Ok(())
     }
     fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
-        Gpu::open()?.mhz().map(Some)
+        Gpu::open(self.profile)?.mhz().map(Some)
     }
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
         Ok(match op{

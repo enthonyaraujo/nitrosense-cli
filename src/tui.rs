@@ -92,6 +92,7 @@ impl Page {
 
 #[derive(Default)]
 struct Dashboard {
+    model: &'static str,
     pt: bool,
     targets: Option<[u64; 2]>,
     pages: [Page; 2],
@@ -535,7 +536,10 @@ impl Dashboard {
             row(
                 0,
                 ORANGE,
-                "N I T R O   /   S E N S E                       ANV15-51",
+                &format!(
+                    "N I T R O   /   S E N S E  {:>29}",
+                    self.model.trim_start_matches("Nitro ")
+                ),
             )?;
             row(
                 1,
@@ -666,11 +670,65 @@ impl Dashboard {
     }
 }
 
-pub fn run() -> io::Result<()> {
+pub fn inventory() -> io::Result<()> {
+    let pt = crate::persist::portuguese();
+    terminal::enable_raw_mode()?;
+    let _guard = Screen;
+    execute!(stdout(), EnterAlternateScreen, Hide)?;
+    loop {
+        execute!(
+            stdout(),
+            Clear(ClearType::All),
+            MoveTo(0, 0),
+            Fg(ORANGE),
+            Print("N I T R O   /   S E N S E"),
+            ResetColor,
+            MoveTo(0, 2),
+            Print(if pt {
+                "Lendo interfaces..."
+            } else {
+                "Reading interfaces..."
+            })
+        )?;
+        let report = crate::model::detect()
+            .map(|v| crate::model::describe(&v, pt))
+            .unwrap_or_else(|e| e);
+        execute!(
+            stdout(),
+            MoveTo(0, 2),
+            Clear(ClearType::FromCursorDown),
+            Print(report.replace('\n', "\r\n")),
+            Print("\r\n\r\nnitrosense detect --json\r\n"),
+            Print(if pt {
+                "R  Atualizar    Q  Sair"
+            } else {
+                "R  Refresh    Q  Quit"
+            })
+        )?;
+        loop {
+            if let Event::Key(k) = event::read()? {
+                if k.kind != KeyEventKind::Press {
+                    continue;
+                }
+                match k.code {
+                    KeyCode::Esc | KeyCode::Char('q' | 'Q') => return Ok(()),
+                    KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        return Ok(())
+                    }
+                    KeyCode::Char('r' | 'R') => break,
+                    _ => (),
+                }
+            }
+        }
+    }
+}
+
+pub fn run(model: &'static str) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _guard = Screen;
     execute!(stdout(), EnterAlternateScreen, Hide)?;
     let mut ui = Dashboard {
+        model,
         pt: crate::persist::portuguese(),
         ..Dashboard::default()
     };
