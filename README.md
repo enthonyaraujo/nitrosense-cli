@@ -19,9 +19,11 @@ ANV15-41, ANV15-42, ANV15-51 and ANV15-52 with V1.xx or V2.xx BIOS strings are c
 
 In an administrator terminal run `nitrosense detect --json` for metadata and `nitrosense v15-check --json` for a read-only firmware check. The latter reports the control profile, mode mask, temperatures, RPM and basic options for the current power source.
 
-With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode performance` (AC), `mode balanced`, `mode eco` (battery), `fan auto` or `fan max`. The dashboard offers six controls. Every operation repeats the checks. Avoid running multiple controllers concurrently.
+With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode performance` (AC), `mode balanced`, `mode eco` (battery), `fan auto`, `fan max` or `fan custom`. Every operation repeats the checks. Avoid running multiple controllers concurrently.
 
-Performance starts the monitor to clear managed offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Manual RPM, device settings and preference restore require the full profile.
+When both fans report positive RPM, `basicFans` includes `custom` and the dashboard enables **7** (CPU) and **8** (GPU). Adjust with **←/→** and press **Enter** to apply both. Use `nitrosense fan custom 4000 5000` for 4,000 CPU and 5,000 GPU RPM or `nitrosense fan custom 4000` for both. Targets are approximate, from 1,000 to 8,000 in steps of 1,000. Check `rpm`, `percent` and `withinTolerance` with `--json`. There is no continuous regulation. Run `nitrosense fan auto` to exit manual mode.
+
+Performance starts the monitor to clear managed GPU offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Firmware may retain manual fan percentages after closing the dashboard. Device settings and preference restore require the full profile.
 
 In `v15-check --json`, compare `performanceTarget` (Acer target) with `gpuOffsetMHz` and `gpuMemoryOffsetMHz` (P0 readings). Check the driver and limits if `gpuError` appears. Use Setup to upgrade if an older power monitor is running.
 

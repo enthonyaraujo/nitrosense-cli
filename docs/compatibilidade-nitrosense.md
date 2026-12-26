@@ -85,8 +85,16 @@ Na versão 0.4.0 o [backend básico](../src/hardware/v15.rs) aceita um subconjun
 1. A candidatura exige fabricante Acer, nome exato, placa informada, revisão com dois dígitos após V1. ou V2. e placa Sportage_RTH no ANV15-51. Essa regra de formato é uma escolha experimental do CLI. Não existe evidência de validação física para todas essas revisões.
 2. O inventário compara os dados CIM e do registro, exige uma NVIDIA com o par PCI correspondente, um ID ACPI 1025/165F com subsistema listado na extensão x64 e uma única instância AcerGamingFunction APGe_0 com as assinaturas esperadas. Em `detect --json`, `v15.metadataMatch` informa essa etapa. Se ela falhar, veja `v15.blockedBy` e `issues`.
 3. Antes de alterar qualquer configuração, o backend básico consulta a alimentação, a máscara 0x53, o modo atual, o comportamento das duas ventoinhas, os canais 1 e 4, as RPM e as temperaturas. Respostas divergentes bloqueiam a operação. Execute `nitrosense v15-check --json` para repetir apenas as leituras. O campo `controlProfile` identifica o perfil normal da máquina. `basicModes` e `basicFans` se referem apenas ao subconjunto básico.
-4. O perfil básico aceita os modos 0, 1, 4 e 6 respeitando a fonte e os comportamentos automático ou máximo. Desempenho exige tomada e monitor compatível. Cada alteração passa por releituras do firmware. Em caso de erro, verifique o estado com `status` e `rpm`.
+4. O perfil básico aceita os modos 0, 1, 4 e 6 respeitando a fonte e os comportamentos automático, máximo e manual. Desempenho exige tomada e monitor compatível. Cada alteração passa por releituras do firmware. Em caso de erro, verifique o estado com `status` e `rpm`.
 5. O teste local de leitura comparou os dois caminhos no ANV15-51 V1.60. O mesmo modo, a mesma alimentação e o mesmo comportamento das ventoinhas foram observados. As escritas do backend básico foram exercitadas em testes simulados. Faltam validações físicas das demais combinações e dos efeitos após desconexão, suspensão e reinicialização.
+
+### Ventoinhas manuais no V15
+
+O [adaptador V15](../src/hardware/v15.rs) usa o [ajuste por RPM](../src/fan.rs) com o bloqueio de hardware mantido até terminar as duas ventoinhas. A presença de `custom` em `basicFans` indica disponibilidade de leitura para tentar o ajuste. As escritas nos demais modelos ainda exigem confirmação física.
+
+O CLI exige os dois sensores ativos (0x201 e 0x601). Seleciona o comportamento manual dos dois canais com 0xC30009, confere 0xC3 e envia os percentuais à CPU (1) e à GPU (4). O piso de 30% é uma escolha conservadora do CLI. Não há tabela de RPM máximas presumidas por modelo. O ajuste usa as medições individuais, limita cada correção a 20 pontos percentuais e faz até três tentativas, com releituras em 0,5 e 3 segundos.
+
+Se a rotação ficar fora da tolerância de 250 RPM e o firmware confirmar os percentuais, eles permanecem ativos e `withinTolerance` retorna falso. Se houver falha de escrita, queda para zero RPM ou alteração inesperada de modo, alimentação ou percentuais durante o ajuste após uma escrita, o CLI pede o automático nos dois canais e verifica o retorno 0x41. Uma falha de recuperação é informada separadamente. O perfil básico não grava esses valores nas preferências de login.
 
 ### Desempenho no V15
 

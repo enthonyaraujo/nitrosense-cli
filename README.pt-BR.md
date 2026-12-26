@@ -19,9 +19,11 @@ ANV15-41, ANV15-42, ANV15-51 e ANV15-52 com BIOS no formato V1.xx ou V2.xx são 
 
 Em um terminal de administrador, use `nitrosense detect --json` para inspecionar a identificação e `nitrosense v15-check --json` para testar as leituras sem alterar o firmware. O segundo comando informa o perfil, a máscara, temperaturas, RPM e opções básicas para a alimentação atual. Confira [os critérios e os testes](docs/compatibilidade-nitrosense.md#controles-experimentais-do-nitro-v-15).
 
-Com `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` ou `mode performance` (tomada), `mode balanced`, `mode eco` (bateria), `fan auto` ou `fan max`. O painel oferece seis opções. Cada operação repete as verificações. Evite controladores simultâneos.
+Com `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` ou `mode performance` (tomada), `mode balanced`, `mode eco` (bateria), `fan auto`, `fan max` ou `fan custom`. Cada operação repete as verificações. Evite controladores simultâneos.
 
-Desempenho inicia o monitor para retirar os ajustes gerenciados ao desconectar a fonte, retomar da suspensão ou executar `power stop`. O perfil básico não salva preferências nem reaplica os ajustes ao reconectar. RPM manual, ajustes de dispositivo e restauração de preferências exigem o perfil completo.
+Quando as duas ventoinhas indicam RPM positivo, `basicFans` inclui `custom` e o painel habilita **7** (CPU) e **8** (GPU). Ajuste com **←/→** e aplique ambas com **Enter**. Use `nitrosense fan custom 4000 5000` para pedir 4.000 RPM na CPU e 5.000 na GPU ou `nitrosense fan custom 4000` para ambas. As metas são aproximadas, de 1.000 a 8.000 em passos de 1.000. Confira `rpm`, `percent` e `withinTolerance` na resposta com `--json`. Não há regulação contínua. Volte ao automático com `nitrosense fan auto`.
+
+Desempenho inicia o monitor para retirar os ajustes de GPU gerenciados ao desconectar a fonte, retomar da suspensão ou executar `power stop`. O perfil básico não salva preferências nem reaplica os ajustes ao reconectar. O firmware pode manter os percentuais manuais após o fechamento do painel. Ajustes de dispositivo e restauração de preferências exigem o perfil completo.
 
 Em `v15-check --json`, compare `performanceTarget` (meta da Acer) com `gpuOffsetMHz` e `gpuMemoryOffsetMHz` (leituras P0). Se aparecer `gpuError`, confira o driver e os limites antes de usar Desempenho. Atualize pelo instalador se ainda estiver usando o monitor de uma versão anterior.
 
