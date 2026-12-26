@@ -116,9 +116,17 @@ No AcerHardwareService.exe local 1.2.2108.1, as leituras de Extreme e Performanc
 
 O [cliente da GPU](../src/hardware/gpu.rs) usa os domínios gráficos e memória da [NVML](https://github.com/NVIDIA/go-nvml/blob/main/pkg/nvml/nvml.h), com deslocamentos absolutos em MHz no estado P0. A seleção usa modelo e identificação PCI da única NVIDIA. Os limites de cada domínio necessário são conferidos antes da escrita. Cada ajuste é relido. Se falhar entre os domínios, o CLI tenta desfazer os valores gerenciados, preservando valores estranhos ao perfil. Uma falha de recuperação é reportada. Não execute outro controlador em paralelo.
 
-O perfil experimental inicia o monitor ao aplicar Desempenho. Ele tenta zerar os ajustes gerenciados e sair desse modo na bateria, ao retomar ou ao parar o monitor. Não restaura preferências no login. O perfil completo preserva a restauração por fonte. Um monitor antigo precisa ser atualizado antes de aplicar o novo fluxo.
+O perfil experimental inicia o monitor ao aplicar um modo ou ajustar as ventoinhas. O monitor tenta zerar os ajustes de GPU gerenciados e sair de Desempenho na bateria, ao retomar ou ao parar o monitor. A falha nessa recuperação interrompe a restauração do evento. Atualize um monitor antigo pelo instalador ou execute `power stop` antes de usar a nova versão.
 
 O campo `performanceTarget` indica a meta do arquivo. `gpuOffsetMHz` e `gpuMemoryOffsetMHz` são leituras. No ANV15-51 com 25AC/171E1025, a leitura em Desempenho retornou 100 e 0. As outras 11 combinações ainda exigem validação física. Os testes com driver simulado verificam limites, repetição, falha parcial, leitura divergente, perda de energia entre escritas e limpeza dos dois domínios.
+
+### Restauração por fonte no V15
+
+O [armazenamento](../src/persist.rs) separa os arquivos de tomada e bateria em `%LOCALAPPDATA%\NitroSense-CLI\preferences\v15\<modelo>\<BIOS>`. O perfil completo mantém seus arquivos originais. Apenas o modo e a ventilação são restaurados. O comando `mode <modo> --wmi` aplica uma vez, sem substituir a preferência.
+
+O [monitor](../src/power.rs) trata mudança de fonte e retomada. O atalho opcional de login usa o mesmo fluxo de `persist apply` e dispensa elevação quando não há preferências. O [controle V15](../src/hardware/v15.rs) repete a identificação, confere a fonte e valida os arquivos antes de aplicar o modo e depois as ventoinhas. Uma preferência ausente deixa o ajuste atual intacto, exceto quando o modo é incompatível com a fonte. Nesse caso, o CLI usa Equilibrado sem gravá-lo. O monitor registra o resultado em `power status`.
+
+Os testes simulam a troca nos dois sentidos, retomada, falha ao limpar a GPU, fonte desconhecida, arquivo inválido, percentuais manuais e interrupção durante uma escrita. Ainda faltam testes físicos de login, suspensão e troca de fonte nas demais variantes.
 
 ## Como obter o inventário
 
