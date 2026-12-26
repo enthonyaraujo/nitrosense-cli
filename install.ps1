@@ -67,6 +67,8 @@ function Build-NitroCli {
     Copy-Item -LiteralPath "$target\release\nitrosense.exe" -Destination 'dist\nitrosense.exe' -Force
     & "$PSScriptRoot\embed-icon.ps1" -Executable 'dist\nitrosense.exe'
 }
+$restartMonitor = $false
+$restoreGpu = $false
 Push-Location $PSScriptRoot
 try {
     if ($BuildSetup) {
@@ -87,8 +89,28 @@ try {
     if ($installed -and (Get-FileHash -LiteralPath $exe).Hash -ne $oldHash) {
         throw (Get-SetupText "Unmanaged file at $exe" "O instalador não reconhece o arquivo em $exe")
     }
-    if ($installed -and (Get-Process -Name nitrosense -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
-        throw (Get-SetupText 'Close the dashboard and run nitrosense power stop before continuing.' 'Feche o painel e execute nitrosense power stop antes de continuar.')
+    if ($installed) {
+        $session = (Get-Process -Id $PID).SessionId
+        $active = @(Get-CimInstance Win32_Process -Filter "Name='nitrosense.exe'" |
+            Where-Object { $_.ExecutablePath -eq $exe })
+        if ($active | Where-Object { $_.SessionId -ne $session -or $_.CommandLine -notmatch '\s--power-worker\s*$' }) {
+            throw (Get-SetupText 'Close the NitroSense CLI dashboard and retry.' 'Feche o painel do NitroSense CLI e tente novamente.')
+        }
+        if ($active.Count) {
+            if (!$Remove) {
+                $before = Invoke-Checked $exe @('status','--json') | ConvertFrom-Json
+                $restoreGpu = $before.mode -eq 'performance' -and $before.power -eq 'ac' -and $before.gpuOffsetMHz -eq 100
+            }
+            Write-Host (Get-SetupText 'Stopping power monitor...' 'Parando o monitor de energia...')
+            Invoke-Checked $exe @('power','stop') | Out-Null
+            $restartMonitor = $true
+            foreach ($worker in $active) {
+                Wait-Process -Id $worker.ProcessId -Timeout 5 -ErrorAction SilentlyContinue
+            }
+            if (Get-Process -Name nitrosense -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+                throw (Get-SetupText 'CLI still in use. Retry.' 'CLI ainda em uso. Tente novamente.')
+            }
+        }
     }
     if ($Remove) {
         if (!$installed) { throw (Get-SetupText 'NitroSense CLI is not installed.' 'O NitroSense CLI não está instalado.') }
@@ -156,4 +178,14 @@ try {
     Write-Host (Get-SetupText "Installed NitroSense CLI at $exe" "NitroSense CLI instalado em $exe")
 } finally {
     Pop-Location
+    if ($restartMonitor -and (Test-Path -LiteralPath $exe)) {
+        Write-Host (Get-SetupText 'Restarting power monitor...' 'Reiniciando o monitor de energia...')
+        Invoke-Checked $exe @('power','start') | Out-Null
+        if ($restoreGpu) {
+            $current = Invoke-Checked $exe @('status','--json') | ConvertFrom-Json
+            if ($current.mode -eq 'performance' -and $current.power -eq 'ac') {
+                Invoke-Checked $exe @('mode','performance','--wmi') | Out-Null
+            }
+        }
+    }
 }

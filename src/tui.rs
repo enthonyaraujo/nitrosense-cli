@@ -105,6 +105,16 @@ struct Dashboard {
     failed: bool,
 }
 
+fn gpu_hint(state: &Value) -> String {
+    if state["mode"] != "performance" || state["power"] != "ac" {
+        return String::new();
+    }
+    match state["gpuOffsetMHz"].as_i64() {
+        Some(offset) => format!("GPU P0: {offset:+} MHz"),
+        None => "GPU P0: reading unavailable".into(),
+    }
+}
+
 impl Dashboard {
     fn tr<'a>(&self, text: &'a str) -> &'a str {
         if !self.pt {
@@ -159,7 +169,7 @@ impl Dashboard {
             "Left/Right  +/-1000 RPM target     Enter  Apply both" => {
                 "←/→  Ajustar em 1000 RPM    Enter  Aplicar ambos"
             }
-            "Performance on AC: GPU P0 +100 MHz." => "Desempenho na tomada: GPU P0 +100 MHz.",
+            "GPU P0: reading unavailable" => "GPU P0: leitura indisponível",
             "Refreshing readings..." => "Atualizando leituras...",
             "Reading device..." => "Lendo dispositivo...",
             "Some readings unavailable. Press R to retry." => {
@@ -630,13 +640,14 @@ impl Dashboard {
                 if self.failed { Color::Red } else { Color::Cyan },
                 &self.status_text(),
             )?;
+            let gpu = gpu_hint(s);
             row(
                 17,
                 MUTED,
                 if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
                 } else {
-                    "Performance on AC: GPU P0 +100 MHz."
+                    &gpu
                 },
             )?;
             row(
@@ -746,6 +757,24 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gpu_hint_only_shows_measured_offset_in_performance_on_ac() {
+        for mode in ["balanced", "quiet", "eco", "performance"] {
+            for power in ["battery", "ac"] {
+                let mut state = json!({"mode":mode,"power":power,"gpuOffsetMHz":100});
+                if mode == "performance" && power == "ac" {
+                    assert_eq!(gpu_hint(&state), "GPU P0: +100 MHz");
+                    state["gpuOffsetMHz"] = json!(0);
+                    assert_eq!(gpu_hint(&state), "GPU P0: +0 MHz");
+                    state["gpuOffsetMHz"] = Value::Null;
+                    assert_eq!(gpu_hint(&state), "GPU P0: reading unavailable");
+                } else {
+                    assert!(gpu_hint(&state).is_empty());
+                }
+            }
+        }
+    }
     use std::sync::mpsc;
 
     #[test]
