@@ -134,8 +134,8 @@ impl Dashboard {
             "V15: both fans must report positive RPM." => {
                 "As duas ventoinhas devem indicar RPM positivo."
             }
-            "V15 basic controls. Changes are not saved." => {
-                "Controles básicos V15. Alterações sem persistência."
+            "V15: mode and fans are saved per power source." => {
+                "V15: modo e ventoinhas salvos por fonte de energia."
             }
 
             "read only" => "só leitura",
@@ -742,7 +742,7 @@ impl Dashboard {
                 if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
                 } else if self.basic && gpu.is_empty() {
-                    "V15 basic controls. Changes are not saved."
+                    "V15: mode and fans are saved per power source."
                 } else {
                     &gpu
                 },

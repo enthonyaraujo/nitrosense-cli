@@ -24,6 +24,7 @@ const READY: &str = r"Local\NitroSenseCLI.Native.Ready";
 const STOP: &str = r"Local\NitroSenseCLI.Native.Stop";
 const OWNED: &str = r"Local\NitroSenseCLI.Native.P0";
 const V15: &str = r"Local\NitroSenseCLI.Native.V15.P0Memory";
+const RESTORE: &str = r"Local\NitroSenseCLI.Native.V15.Restore";
 const BUSY: &str = r"Local\NitroSenseCLI.Native.Hardware";
 
 #[repr(C)]
@@ -139,9 +140,19 @@ pub fn owns_offset() -> bool {
     Handle::event(OWNED).is_ok_and(|h| h.signaled())
 }
 pub fn supports_v15() -> bool {
+    supports(V15)
+}
+fn supports(name: &str) -> bool {
     running()
-        && Handle::new(unsafe { OpenEventW(0x100000, 0, wide(V15).as_ptr()) })
+        && Handle::new(unsafe { OpenEventW(0x100000, 0, wide(name).as_ptr()) })
             .is_ok_and(|h| h.signaled())
+}
+pub fn ensure_v15() -> AppResult<()> {
+    ensure()?;
+    if !supports(RESTORE) {
+        return Err("Stop the older power monitor with 'nitrosense power stop' and retry.".into());
+    }
+    Ok(())
 }
 pub fn mark_offset(value: bool) -> AppResult<()> {
     Handle::event(OWNED)?.signal(value)
@@ -198,10 +209,11 @@ pub fn command(op: &str) -> AppResult<Value> {
         "start" => {
             if hardware::model::basic_model().is_some() {
                 hardware::v15::check()?;
+                ensure_v15()?;
             } else {
                 hardware::Session::open()?.mode()?;
+                ensure()?;
             }
-            ensure()?;
         }
         "stop" if running() => {
             let stop = Handle::event(STOP)?;
@@ -227,6 +239,31 @@ pub fn command(op: &str) -> AppResult<Value> {
     )
 }
 
+// Clear managed offsets before any inventory reads on AC loss or resume.
+// A failed reset must never be followed by another Performance request.
+fn on_change(
+    source: &mut Option<&'static str>,
+    next: AppResult<&'static str>,
+    resume: bool,
+    basic: bool,
+    owned: bool,
+    reset: impl FnOnce() -> AppResult<()>,
+    restore: impl FnOnce(&str) -> AppResult<String>,
+) -> Option<AppResult<String>> {
+    let current = next.as_ref().ok().copied();
+    if !resume && current.is_some() && *source == current && !(current == Some("battery") && owned)
+    {
+        return None;
+    }
+    *source = current;
+    if owned && ((basic && resume) || current != Some("ac")) {
+        if let Err(e) = reset() {
+            return Some(Err(format!("GPU recovery failed: {e}")));
+        }
+    }
+    Some(next.and_then(restore))
+}
+
 pub fn worker() -> AppResult<()> {
     let _unique = Lock::acquire(r"Local\NitroSenseCLI.Native.Worker", 2500)?;
     let ready = Handle::event(READY)?;
@@ -234,6 +271,7 @@ pub fn worker() -> AppResult<()> {
     stop.signal(false)?;
     let _owned = Handle::event(OWNED)?;
     let v15 = Handle::event(V15)?;
+    let restore = Handle::event(RESTORE)?;
     let basic = hardware::model::basic_model().is_some();
     let change = Handle::event("")?;
     let resume = Handle::event("")?;
@@ -245,7 +283,7 @@ pub fn worker() -> AppResult<()> {
         callback: notify,
         context: resume.0,
     };
-    let mut source = hardware::supply()?;
+    let mut source = Some(hardware::supply()?);
     let (mut reg, mut wake_reg) = (null_mut(), null_mut());
     unsafe {
         let rc = PowerSettingRegisterNotification(&POWER_SOURCE, CALLBACK, &ac, &mut reg);
@@ -261,6 +299,7 @@ pub fn worker() -> AppResult<()> {
     let events = [stop.0, change.0, resume.0];
     let result = (|| {
         v15.signal(true)?;
+        restore.signal(basic)?;
         ready.signal(true)?;
         loop {
             let event = unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, u32::MAX) };
@@ -285,35 +324,120 @@ pub fn worker() -> AppResult<()> {
                 thread::sleep(Duration::from_millis(500));
                 hardware::supply()
             });
-            if event == 1
-                && next.as_ref().is_ok_and(|v| *v == source)
-                && !(source == "battery" && owns_offset())
-            {
-                continue;
+            if let Some(result) = on_change(
+                &mut source,
+                next,
+                event == 2,
+                basic,
+                owns_offset(),
+                hardware::Session::reset_managed,
+                |supply| {
+                    if basic {
+                        persist::basic_transition(supply)
+                    } else {
+                        persist::transition()
+                    }
+                },
+            ) {
+                persist::log_event(&result.unwrap_or_else(|e| format!("Failed: {e}")));
             }
-            if let Ok(value) = &next {
-                source = *value
-            }
-            if owns_offset() && ((basic && event == 2) || next.as_deref() != Ok("ac")) {
-                if let Err(e) = hardware::Session::reset_managed() {
-                    persist::log_event(&format!("GPU recovery failed: {e}"));
-                    continue;
-                }
-                persist::log_event("Performance cleared.");
-            }
-            if basic {
-                // Never reapply clocks or preferences on experimental platforms.
-                continue;
-            }
-            let result = persist::transition();
-            persist::log_event(&result.unwrap_or_else(|e| format!("Failed: {e}")));
         }
     })();
     unsafe {
         PowerSettingUnregisterNotification(reg);
         PowerUnregisterSuspendResumeNotification(wake_reg);
     }
-    v15.signal(false)?;
     ready.signal(false)?;
+    restore.signal(false)?;
+    v15.signal(false)?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn unplug_replug_and_resume_clear_clocks_before_restore() {
+        let mut source = Some("ac");
+        let cleared = Cell::new(false);
+        for (next, resume, owned, needs_reset) in [
+            ("battery", false, true, true),
+            ("ac", false, false, false),
+            ("ac", true, true, true),
+        ] {
+            cleared.set(false);
+            let result = on_change(
+                &mut source,
+                Ok(next),
+                resume,
+                true,
+                owned,
+                || {
+                    cleared.set(true);
+                    Ok(())
+                },
+                |power| {
+                    assert_eq!(cleared.get(), needs_reset);
+                    Ok(power.to_owned())
+                },
+            );
+            assert_eq!(result.unwrap().unwrap(), next);
+            assert!(on_change(
+                &mut source,
+                Ok(next),
+                false,
+                true,
+                false,
+                || panic!(),
+                |_| panic!()
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn recovery_failure_or_unknown_supply_blocks_restore() {
+        let mut source = Some("ac");
+        assert!(on_change(
+            &mut source,
+            Ok("battery"),
+            false,
+            true,
+            true,
+            || Err("reset failed".into()),
+            |_| panic!()
+        )
+        .unwrap()
+        .is_err());
+        let cleared = Cell::new(false);
+        assert!(on_change(
+            &mut source,
+            Err("unknown".into()),
+            false,
+            true,
+            true,
+            || {
+                cleared.set(true);
+                Ok(())
+            },
+            |_| panic!()
+        )
+        .unwrap()
+        .is_err());
+        assert!(cleared.get());
+        assert_eq!(source, None);
+        assert!(on_change(
+            &mut source,
+            Ok("battery"),
+            false,
+            true,
+            false,
+            || panic!(),
+            |_| Ok("restored".into())
+        )
+        .unwrap()
+        .is_ok());
+    }
 }

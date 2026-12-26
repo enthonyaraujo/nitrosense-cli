@@ -305,7 +305,7 @@ fn main() -> ExitCode {
         };
     }
     if argv == ["--login"] {
-        if model::require_profile().is_err() {
+        if !persist::login_needed() {
             return ExitCode::SUCCESS;
         }
         return match service::request_admin(true) {

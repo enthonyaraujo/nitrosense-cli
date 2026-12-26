@@ -23,7 +23,9 @@ With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode perform
 
 When both fans report positive RPM, `basicFans` includes `custom` and the dashboard enables **7** (CPU) and **8** (GPU). Adjust with **←/→** and press **Enter** to apply both. Use `nitrosense fan custom 4000 5000` for 4,000 CPU and 5,000 GPU RPM or `nitrosense fan custom 4000` for both. Targets are approximate, from 1,000 to 8,000 in steps of 1,000. Check `rpm`, `percent` and `withinTolerance` with `--json`. There is no continuous regulation. Run `nitrosense fan auto` to exit manual mode.
 
-Performance starts the monitor to clear managed GPU offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Firmware may retain manual fan percentages after closing the dashboard. Login restore requires the full profile.
+V15 saves mode and fans separately for **AC and battery**, scoped to the model and BIOS revision. On source changes and resume, the monitor checks the hardware and restores the active source's preferences. Manual fans use the confirmed percentages. Configure both sources again after a BIOS update.
+
+For example, run `nitrosense mode performance` on AC and `nitrosense mode eco` on battery. Check both profiles with `nitrosense persist status`. Unplugging clears managed GPU offsets. Reconnecting restores Performance only if saved for AC and the GPU checks pass.
 
 Press **Tab** in the dashboard or run `nitrosense settings --json` to check each setting. Use `battery-limit` for the 80% charge cap, `backlight-timeout` for the 30-second keyboard timeout and `usb-charging` for power-off USB charging. Append `on` or `off` to change a setting, for example `nitrosense battery-limit on`.
 
@@ -61,13 +63,13 @@ In the dashboard, press **Tab** to switch pages, **↑/↓** or **J/K** to selec
 
 For custom fan control, select **7** (CPU) or **8** (GPU), adjust in 1,000 RPM steps with **←/→** and press **Enter** to apply both targets. One command-line value sets both. The 1,000–8,000 RPM targets are approximate. Firmware accepts percentages. The CLI requires two positive RPM readings, uses a 30% floor and makes up to three adjustments. Confirmed percentages stay active even if the error exceeds 250 RPM. There is no continuous regulation.
 
-## Full profile power and performance
+## Power and performance
 
 Use quiet, balanced or performance on AC, and balanced or eco on battery. **Performance sets the P0 graphics offset to +100 MHz**. It leaves VRAM untouched on zero-memory profiles or applies +200 MHz according to model and PCI subsystem. Leaving Performance clears managed offsets. Avoid running a second overclock or fan controller concurrently.
 
 Applying a mode, fans or saved preferences starts one background instance of `nitrosense.exe` in the interactive session. It waits for Windows power and resume notifications. It restores separate AC and battery preferences and removes the managed GPU adjustment when unplugged. An incompatible profile falls back to balanced if no alternative is saved. `power status` shows the last event result. Use `power stop` to exit and clear the managed offset. Avoid force-stopping the worker.
 
-Use `persist enable` for login restore and `persist disable` to remove the shortcut. The legacy `startup` commands manage only Acer GUI startup tasks. New installations leave them unchanged by default.
+Use `persist save` to snapshot the current mode and fans and `persist apply` to restore the active source. For login restore, opt in during setup or run `persist enable`. Windows may request administrator approval. `persist disable` removes the shortcut and keeps preferences. The legacy `startup` commands manage only Acer GUI startup tasks.
 
 ## Build and verify
 
