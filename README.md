@@ -73,6 +73,8 @@ Use `persist save` to snapshot the current mode and fans and `persist apply` to 
 
 ## Build and verify
 
+For a clean build with Rust targeting `x86_64-pc-windows-gnu`, check that the MinGW-w64 tools, including `dlltool.exe` and the assembler `as.exe`, are on `PATH`. The prebuilt installer does not require them. See the [0.4.0 audit results in Portuguese](docs/auditoria-0.4.0.md).
+
 ~~~powershell
 cargo test --locked
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -BuildSetup
