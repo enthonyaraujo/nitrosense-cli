@@ -92,7 +92,7 @@ impl Setting {
             .ok_or_else(|| format!("Invalid {}. Use 'nitrosense --help'.", self.key()))
     }
 
-    fn read(self, value: &Value) -> AppResult<u64> {
+    pub(crate) fn read(self, value: &Value) -> AppResult<u64> {
         match self {
             Self::Mode => num(value),
             Self::Fan => num(&value["mode"]),

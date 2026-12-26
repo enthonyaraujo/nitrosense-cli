@@ -156,6 +156,14 @@ pub(crate) fn save_setting(
 
 fn snapshot(dir: &Path, hw: &mut impl Acer) -> AppResult<Value> {
     let state = control::status(hw)?;
+    if state["mode"] == "performance"
+        && (!crate::power::owns_offset() || !hw.gpu_offset()?.is_some_and(|c| c.matches(true)))
+    {
+        return Err("Apply Performance with this CLI before saving it.".into());
+    }
+    if state["fan"] == "custom" {
+        fan::readings(hw)?;
+    }
     check(hw, crate::label(&state, "power"))?;
     save_snapshot(dir, &state)
 }
@@ -181,7 +189,8 @@ pub(crate) fn apply(
     supply: &str,
     wait: impl Fn(Duration),
 ) -> AppResult<Value> {
-    apply_saved(dir, supply, None, |kind, value| {
+    let mode = Setting::Mode.read(&hw.get("mode")?)?;
+    apply_saved(dir, supply, mode, |kind, value| {
         check(hw, supply)?;
         if kind == Setting::Fan && value.starts_with("custom ") {
             fan::restore(hw, value, &wait)?;
@@ -195,13 +204,13 @@ pub(crate) fn apply(
 pub(crate) fn apply_saved(
     dir: &Path,
     supply: &str,
-    current_mode: Option<u64>,
+    current_mode: u64,
     mut change: impl FnMut(Setting, &str) -> AppResult<()>,
 ) -> AppResult<Value> {
     let mut saved = profile(dir, supply)?;
     // An incompatible firmware mode can survive a source switch even if
     // the destination has only a fan preference. Never save the fallback.
-    if saved["mode"].is_null() && current_mode.is_some_and(|m| !control::available(supply, m)) {
+    if saved["mode"].is_null() && !control::available(supply, current_mode) {
         saved["mode"] = json!("balanced");
         saved["fallback"] = json!(true);
     }
@@ -352,18 +361,17 @@ pub fn basic_transition(source: &str) -> AppResult<String> {
     Ok(crate::label(&report, "message").to_owned())
 }
 
-pub fn transition() -> AppResult<String> {
+pub fn transition(expected: &str) -> AppResult<String> {
     let mut hw = Session::open()?;
     let power = source(&mut hw);
     if power.as_deref() != Ok("ac") && crate::power::owns_offset() {
         hw.leave_performance()?;
     }
     let supply = power?;
-    let dir = directory()?;
-    let current = hw.mode()?;
-    if !control::available(supply, current) {
-        control::change(&mut hw, Setting::Mode, "balanced", thread::sleep)?;
+    if supply != expected {
+        return Err("Stale power notification. Check power status.".into());
     }
+    let dir = directory()?;
     let report = apply(&dir, &mut hw, supply, thread::sleep)?;
     Ok(crate::label(&report, "message").to_owned())
 }
@@ -388,14 +396,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nitrosense-fallback-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         for (source, mode) in [("ac", 6), ("battery", 0), ("battery", 4)] {
-            let result = apply_saved(&dir, source, Some(mode), |kind, target| {
+            let result = apply_saved(&dir, source, mode, |kind, target| {
                 assert_eq!((kind, target), (Setting::Mode, "balanced"));
                 Ok(())
             })
             .unwrap();
             assert_eq!(result["fallback"], true);
             assert_eq!(profile(&dir, source).unwrap(), json!({}));
-            apply_saved(&dir, source, Some(1), |_, _| panic!()).unwrap();
+            apply_saved(&dir, source, 1, |_, _| panic!()).unwrap();
         }
         std::fs::remove_dir(&dir).unwrap();
     }

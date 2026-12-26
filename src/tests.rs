@@ -171,8 +171,13 @@ fn preferences_are_scoped_to_power_and_validated_before_applying() {
     );
     std::fs::write(dir.join("ac-fan.txt"), "invalid").unwrap();
     let mut bad = Device::new();
+    bad.state["mode"] = json!(6);
     assert!(persist::apply(&dir, &mut bad, "ac", |_| {}).is_err());
     assert!(bad.writes.is_empty());
+    std::fs::write(dir.join("ac-fan.txt"), "auto").unwrap();
+    let restored = persist::apply(&dir, &mut bad, "ac", |_| {}).unwrap();
+    assert_eq!(restored["mode"], "performance");
+    assert_eq!(bad.writes, vec![("set-mode".into(), json!(4))]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -442,6 +447,7 @@ fn custom_rejects_invalid_data_before_writing() {
     assert!(fan::restore(&mut mock, "custom 0% 110%", |_| {}).is_err());
     assert!(fan::tune(&mut mock, [4000; 2], "battery", |_| {}).is_err());
     mock.device.state["rpm"]["gpu"] = Value::Null;
+    assert!(fan::restore(&mut mock, "custom 40% 50%", |_| panic!()).is_err());
     assert!(fan::tune(&mut mock, [4000; 2], "ac", |_| {}).is_err());
     mock.device.state["rpm"]["gpu"] = json!(2000);
     mock.device.state["fans"][0]["fan_custom_max_speed"] = json!(6500);

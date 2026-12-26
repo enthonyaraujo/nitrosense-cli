@@ -73,6 +73,8 @@ Use `persist save` para salvar o modo e as ventoinhas atuais e `persist apply` p
 
 ## Compilação e validação
 
+Ao compilar do zero com Rust para `x86_64-pc-windows-gnu`, confira se as ferramentas do MinGW-w64, incluindo `dlltool.exe` e o montador `as.exe`, estão no `PATH`. O instalador pré-compilado dispensa essas ferramentas. Veja os [resultados da auditoria da 0.4.0](docs/auditoria-0.4.0.md).
+
 ~~~powershell
 cargo test --locked
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -BuildSetup

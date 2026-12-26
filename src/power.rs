@@ -131,21 +131,21 @@ impl Lock {
     }
 }
 
-pub fn running() -> bool {
+fn active(name: &str) -> bool {
     // SYNCHRONIZE access is enough for a non-elevated status check.
-    Handle::new(unsafe { OpenEventW(0x100000, 0, wide(READY).as_ptr()) })
-        .is_ok_and(|h| h.signaled())
+    Handle::new(unsafe { OpenEventW(0x100000, 0, wide(name).as_ptr()) }).is_ok_and(|h| h.signaled())
+}
+pub fn running() -> bool {
+    active(READY)
 }
 pub fn owns_offset() -> bool {
-    Handle::event(OWNED).is_ok_and(|h| h.signaled())
+    active(OWNED)
 }
 pub fn supports_v15() -> bool {
     supports(V15)
 }
 fn supports(name: &str) -> bool {
-    running()
-        && Handle::new(unsafe { OpenEventW(0x100000, 0, wide(name).as_ptr()) })
-            .is_ok_and(|h| h.signaled())
+    running() && !active(STOP) && active(name)
 }
 pub fn ensure_v15() -> AppResult<()> {
     ensure()?;
@@ -155,11 +155,15 @@ pub fn ensure_v15() -> AppResult<()> {
     Ok(())
 }
 pub fn mark_offset(value: bool) -> AppResult<()> {
-    Handle::event(OWNED)?.signal(value)
+    // Never create a temporary ownership marker when the worker is gone.
+    Handle::new(unsafe { OpenEventW(0x0002, 0, wide(OWNED).as_ptr()) })?.signal(value)
 }
 
 pub fn ensure() -> AppResult<()> {
     if running() {
+        if active(STOP) {
+            return Err("Power monitor is stopping. Try again.".into());
+        }
         return Ok(());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -245,7 +249,6 @@ fn on_change(
     source: &mut Option<&'static str>,
     next: AppResult<&'static str>,
     resume: bool,
-    basic: bool,
     owned: bool,
     reset: impl FnOnce() -> AppResult<()>,
     restore: impl FnOnce(&str) -> AppResult<String>,
@@ -256,7 +259,7 @@ fn on_change(
         return None;
     }
     *source = current;
-    if owned && ((basic && resume) || current != Some("ac")) {
+    if owned && (resume || current != Some("ac")) {
         if let Err(e) = reset() {
             return Some(Err(format!("GPU recovery failed: {e}")));
         }
@@ -264,12 +267,28 @@ fn on_change(
     Some(next.and_then(restore))
 }
 
+// A mode writer holds the hardware mutex from preflight through readback.
+// Check ownership *after* that writer finishes and retire READY before unlock.
+fn retire(
+    ready: &Handle,
+    owned: &Handle,
+    acquire: impl FnOnce() -> AppResult<Lock>,
+    clear: impl FnOnce(Lock) -> AppResult<Lock>,
+) -> AppResult<()> {
+    let lock = acquire()?;
+    let _lock = if owned.signaled() { clear(lock)? } else { lock };
+    if owned.signaled() {
+        return Err("GPU reset not confirmed. Monitor remains active.".into());
+    }
+    ready.signal(false)
+}
+
 pub fn worker() -> AppResult<()> {
     let _unique = Lock::acquire(r"Local\NitroSenseCLI.Native.Worker", 2500)?;
     let ready = Handle::event(READY)?;
     let stop = Handle::event(STOP)?;
     stop.signal(false)?;
-    let _owned = Handle::event(OWNED)?;
+    let owned = Handle::event(OWNED)?;
     let v15 = Handle::event(V15)?;
     let restore = Handle::event(RESTORE)?;
     let basic = hardware::model::basic_model().is_some();
@@ -304,13 +323,15 @@ pub fn worker() -> AppResult<()> {
         loop {
             let event = unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, u32::MAX) };
             if event == 0 {
-                if owns_offset() {
-                    let result = hardware::Session::reset_managed();
-                    if let Err(e) = result {
-                        persist::log_event(&format!("GPU reset failed: {e}"));
-                        stop.signal(false)?;
-                        continue;
-                    }
+                if let Err(e) = retire(
+                    &ready,
+                    &owned,
+                    Lock::hardware,
+                    hardware::Session::reset_locked,
+                ) {
+                    persist::log_event(&format!("Power monitor stop failed: {e}"));
+                    stop.signal(false)?;
+                    continue;
                 }
                 return Ok(());
             }
@@ -328,14 +349,13 @@ pub fn worker() -> AppResult<()> {
                 &mut source,
                 next,
                 event == 2,
-                basic,
-                owns_offset(),
+                owned.signaled(),
                 hardware::Session::reset_managed,
                 |supply| {
                     if basic {
                         persist::basic_transition(supply)
                     } else {
-                        persist::transition()
+                        persist::transition(supply)
                     }
                 },
             ) {
@@ -359,6 +379,35 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn stop_observes_ownership_acquired_during_a_write_and_keeps_failed_resets_alive() {
+        let name = format!(r"Local\NitroSenseCLI.Test.{}", std::process::id());
+        let ready = Handle::event(&format!("{name}.ready")).unwrap();
+        let owned = Handle::event(&format!("{name}.owned")).unwrap();
+        ready.signal(true).unwrap();
+        // Model the writer setting OWNED while stop waits for the mutex.
+        let acquire = || Lock::acquire(&name, 100);
+        assert!(retire(
+            &ready,
+            &owned,
+            || {
+                owned.signal(true)?;
+                acquire()
+            },
+            |_| Err("GPU unavailable".into())
+        )
+        .is_err());
+        assert!(ready.signaled() && owned.signaled());
+        assert!(retire(&ready, &owned, acquire, Ok).is_err());
+        assert!(ready.signaled());
+        retire(&ready, &owned, acquire, |lock| {
+            owned.signal(false)?;
+            Ok(lock)
+        })
+        .unwrap();
+        assert!(!ready.signaled() && !owned.signaled());
+    }
+
+    #[test]
     fn unplug_replug_and_resume_clear_clocks_before_restore() {
         let mut source = Some("ac");
         let cleared = Cell::new(false);
@@ -372,7 +421,6 @@ mod tests {
                 &mut source,
                 Ok(next),
                 resume,
-                true,
                 owned,
                 || {
                     cleared.set(true);
@@ -388,7 +436,6 @@ mod tests {
                 &mut source,
                 Ok(next),
                 false,
-                true,
                 false,
                 || panic!(),
                 |_| panic!()
@@ -405,7 +452,6 @@ mod tests {
             Ok("battery"),
             false,
             true,
-            true,
             || Err("reset failed".into()),
             |_| panic!()
         )
@@ -416,7 +462,6 @@ mod tests {
             &mut source,
             Err("unknown".into()),
             false,
-            true,
             true,
             || {
                 cleared.set(true);
@@ -432,7 +477,6 @@ mod tests {
             &mut source,
             Ok("battery"),
             false,
-            true,
             false,
             || panic!(),
             |_| Ok("restored".into())
