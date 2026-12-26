@@ -105,6 +105,9 @@ fn render(action: &Action, v: &Value) -> String {
         Action::Rpm => format!("CPU    {}\nGPU    {}", speed(v, "cpu"), speed(v, "gpu")),
         Action::Custom(_) => label(v, "message").to_owned(),
         Action::Profiles => {
+            if v.as_array().is_some_and(Vec::is_empty) {
+                return "No imported scenarios. See 'nitrosense persist status' for local preferences.".into();
+            }
             let mut lines = vec![format!(
                 "  {:<28} {:<14} {:<14} {}",
                 "SAVED SCENARIO", "AC", "BATTERY", "FANS"
