@@ -84,9 +84,23 @@ Na versão 0.4.0 o [backend básico](../src/hardware/v15.rs) aceita um subconjun
 
 1. A candidatura exige fabricante Acer, nome exato, placa informada, revisão com dois dígitos após V1. ou V2. e placa Sportage_RTH no ANV15-51. Essa regra de formato é uma escolha experimental do CLI. Não existe evidência de validação física para todas essas revisões.
 2. O inventário compara os dados CIM e do registro, exige uma NVIDIA com o par PCI correspondente, um ID ACPI 1025/165F com subsistema listado na extensão x64 e uma única instância AcerGamingFunction APGe_0 com as assinaturas esperadas. Em `detect --json`, `v15.metadataMatch` informa essa etapa. Se ela falhar, veja `v15.blockedBy` e `issues`.
-3. Antes de alterar qualquer configuração, o backend básico consulta a alimentação, a máscara 0x53, o modo atual, o comportamento das duas ventoinhas, os canais 1 e 4, as RPM e as temperaturas. Respostas divergentes bloqueiam a operação. Execute `nitrosense v15-check --json` para repetir apenas as leituras. O campo `controlProfile` identifica o perfil normal da máquina. `basicModes` e `basicFans` se referem apenas ao subconjunto básico.
+3. Antes de alterar o modo ou as ventoinhas, o backend básico consulta a alimentação, a máscara 0x53, o modo atual, o comportamento das duas ventoinhas, os canais 1 e 4, as RPM e as temperaturas. Respostas divergentes bloqueiam a operação. Execute `nitrosense v15-check --json` para repetir apenas as leituras. O campo `controlProfile` identifica o perfil normal da máquina. `basicModes` e `basicFans` se referem apenas ao subconjunto básico.
 4. O perfil básico aceita os modos 0, 1, 4 e 6 respeitando a fonte e os comportamentos automático, máximo e manual. Desempenho exige tomada e monitor compatível. Cada alteração passa por releituras do firmware. Em caso de erro, verifique o estado com `status` e `rpm`.
 5. O teste local de leitura comparou os dois caminhos no ANV15-51 V1.60. O mesmo modo, a mesma alimentação e o mesmo comportamento das ventoinhas foram observados. As escritas do backend básico foram exercitadas em testes simulados. Faltam validações físicas das demais combinações e dos efeitos após desconexão, suspensão e reinicialização.
+
+### Ajustes de dispositivo no V15
+
+Após a verificação de identidade do V15, cada ajuste exige uma única instância `APGe_0` da classe correspondente e as assinaturas de leitura e escrita esperadas. O [controle de dispositivo](../src/device.rs) consulta as opções separadamente, sem exigir leituras das ventoinhas ou da NVML. O comando `settings` mostra todas as linhas e retorna falha se alguma estiver indisponível. O diagnóstico `v15-check --json` inclui essas linhas em `deviceSettings`.
+
+| Opção | Critério adicional para alterar |
+|---|---|
+| Limite de 80% | `BatteryControl` deve indicar suporte à função 1 e estado 0 ou 1. Se a calibração for suportada, deve estar inativa. |
+| Temporizador de 30 s | O [leitor SMBIOS](../src/hardware/smbios.rs) exige tecla 0x84, tipo 2, função 8 na tabela Acer 170 e uma zona no recurso 8 da tabela 172. A consulta APGeAction 0x88401 deve retornar o identificador 0x80000, brilho de 0 a 100 e tempo de 0 ou 30 s. A escrita 0x88402 conserva o brilho. |
+| USB com o notebook desligado | A consulta APGeAction 4 deve indicar 0x0F ou 0x1F. A escrita preserva o corte de 10%, 20% ou 30%. Outros cortes ficam em somente leitura. |
+
+O campo `v15.keyboardLayoutMatch` em `detect --json` registra apenas a correspondência das tabelas. A identificação segue as rotinas de tecla e zona do AcerHardwareService 1.2.2108.1 observado localmente. O CLI não exporta a tabela bruta. Outros layouts e controles via HID ainda não foram validados.
+
+As alterações são conferidas após 0,5 e 3 segundos. No ANV15-51 V1.60, o diagnóstico experimental leu limite de 80%, temporizador de 30 s e USB desativado com corte de 30%. Esta etapa não alterou o hardware. As escritas foram simuladas. Faltam testes nos demais modelos, incluindo o ciclo de carga e a alimentação física da porta USB com o notebook desligado.
 
 ### Ventoinhas manuais no V15
 

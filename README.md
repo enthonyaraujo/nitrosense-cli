@@ -23,7 +23,11 @@ With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode perform
 
 When both fans report positive RPM, `basicFans` includes `custom` and the dashboard enables **7** (CPU) and **8** (GPU). Adjust with **←/→** and press **Enter** to apply both. Use `nitrosense fan custom 4000 5000` for 4,000 CPU and 5,000 GPU RPM or `nitrosense fan custom 4000` for both. Targets are approximate, from 1,000 to 8,000 in steps of 1,000. Check `rpm`, `percent` and `withinTolerance` with `--json`. There is no continuous regulation. Run `nitrosense fan auto` to exit manual mode.
 
-Performance starts the monitor to clear managed GPU offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Firmware may retain manual fan percentages after closing the dashboard. Device settings and preference restore require the full profile.
+Performance starts the monitor to clear managed GPU offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Firmware may retain manual fan percentages after closing the dashboard. Login restore requires the full profile.
+
+Press **Tab** in the dashboard or run `nitrosense settings --json` to check each setting. Use `battery-limit` for the 80% charge cap, `backlight-timeout` for the 30-second keyboard timeout and `usb-charging` for power-off USB charging. Append `on` or `off` to change a setting, for example `nitrosense battery-limit on`.
+
+Each option depends on its firmware interfaces and readings. The timeout requires a recognized single-zone keyboard. The CLI preserves brightness and the USB cutoff. In `v15-check --json`, see `deviceSettings`. An `error` indicates an unavailable setting and `writable: false` means read only. Other options remain independent. Additional variants still need physical testing.
 
 In `v15-check --json`, compare `performanceTarget` (Acer target) with `gpuOffsetMHz` and `gpuMemoryOffsetMHz` (P0 readings). Check the driver and limits if `gpuError` appears. Use Setup to upgrade if an older power monitor is running.
 
