@@ -1,4 +1,10 @@
-use crate::{control::{self, AppResult, Setting}, label, render, service::{self,Session}, speed, Action};
+use crate::{
+    control::{self, AppResult, Setting},
+    label, render,
+    service::{self, Session},
+    speed, Action,
+};
+use crate::{device, fan};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -7,16 +13,27 @@ use crossterm::{
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use serde_json::Value;
-use crate::{device, fan};
 use std::io::{self, stdout, Write};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const ORANGE: Color = Color::Rgb {r:255, g:125, b:57};
-const MUTED: Color = Color::Rgb {r:145, g:158, b:175};
-const OPTIONS: [(Setting,&str);6] = [
-    (Setting::Mode,"quiet"), (Setting::Mode,"balanced"), (Setting::Mode,"performance"),
-    (Setting::Mode,"eco"), (Setting::Fan,"auto"), (Setting::Fan,"max")
+const ORANGE: Color = Color::Rgb {
+    r: 255,
+    g: 125,
+    b: 57,
+};
+const MUTED: Color = Color::Rgb {
+    r: 145,
+    g: 158,
+    b: 175,
+};
+const OPTIONS: [(Setting, &str); 6] = [
+    (Setting::Mode, "quiet"),
+    (Setting::Mode, "balanced"),
+    (Setting::Mode, "performance"),
+    (Setting::Mode, "eco"),
+    (Setting::Fan, "auto"),
+    (Setting::Fan, "max"),
 ];
 const CUSTOM: usize = OPTIONS.len();
 
@@ -24,7 +41,13 @@ fn slider(target: u64) -> String {
     let pos = target / fan::STEP;
     let mut track = String::new();
     for i in 1..=fan::LAST / fan::STEP {
-        track.push_str(if i < pos { "===" } else if i == pos { "=O=" } else { "---" });
+        track.push_str(if i < pos {
+            "==="
+        } else if i == pos {
+            "=O="
+        } else {
+            "---"
+        });
     }
     format!("<{track}> {target:4} RPM")
 }
@@ -32,7 +55,7 @@ fn slider(target: u64) -> String {
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = execute!(stdout(),ResetColor,Show,LeaveAlternateScreen);
+        let _ = execute!(stdout(), ResetColor, Show, LeaveAlternateScreen);
         let _ = terminal::disable_raw_mode();
     }
 }
@@ -62,7 +85,8 @@ struct Page {
 impl Page {
     fn fresh(&self, devices: bool) -> bool {
         let ttl = if devices && !self.failed { 30 } else { 3 };
-        self.updated.is_some_and(|t| t.elapsed() < Duration::from_secs(ttl))
+        self.updated
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(ttl))
     }
 }
 
@@ -83,7 +107,9 @@ struct Dashboard {
 
 impl Dashboard {
     fn tr<'a>(&self, text: &'a str) -> &'a str {
-        if !self.pt { return text; }
+        if !self.pt {
+            return text;
+        }
         match text {
             "quiet" => "silencioso",
             "balanced" => "equilibrado",
@@ -110,26 +136,48 @@ impl Dashboard {
             "On    Supply power while off" => "Sim   Alimentar USB com o PC desligado",
             "Off   Stop power-off charging" => "Não   Cortar energia ao desligar",
             "Resize to 60 x 20 or larger. Q quits." => "Amplie para 60 x 20 ou mais. Q sai.",
-            "N I T R O   /   S E N S E                DEVICE SETTINGS" => "N I T R O   /   S E N S E                    DISPOSITIVO",
-            "Unavailable? Check 'nitrosense settings' for details." => "Indisponível? Consulte 'nitrosense settings'.",
-            "Up/Down or 1-6  Select     Enter  Apply     R  Refresh" => "↑/↓ ou 1-6  Selecionar    Enter  Aplicar    R  Atualizar",
-            "Up/Down or 1-8  Select     Enter  Apply     R  Refresh" => "↑/↓ ou 1-8  Selecionar    Enter  Aplicar    R  Atualizar",
-            "Tab  Performance    L  Language    Q  Quit" => "Tab  Desempenho    L  Idioma    Q  Sair",
-            "Tab  Devices   W  Firmware   L  Language   Q  Quit" => "Tab  Dispositivo   W  Firmware   L  Idioma   Q  Sair",
+            "N I T R O   /   S E N S E                DEVICE SETTINGS" => {
+                "N I T R O   /   S E N S E                    DISPOSITIVO"
+            }
+            "Unavailable? Check 'nitrosense settings' for details." => {
+                "Indisponível? Consulte 'nitrosense settings'."
+            }
+            "Up/Down or 1-6  Select     Enter  Apply     R  Refresh" => {
+                "↑/↓ ou 1-6  Selecionar    Enter  Aplicar    R  Atualizar"
+            }
+            "Up/Down or 1-8  Select     Enter  Apply     R  Refresh" => {
+                "↑/↓ ou 1-8  Selecionar    Enter  Aplicar    R  Atualizar"
+            }
+            "Tab  Performance    L  Language    Q  Quit" => {
+                "Tab  Desempenho    L  Idioma    Q  Sair"
+            }
+            "Tab  Devices   W  Firmware   L  Language   Q  Quit" => {
+                "Tab  Dispositivo   W  Firmware   L  Idioma   Q  Sair"
+            }
             "    PERFORMANCE MODE" => "    MODO DE DESEMPENHO",
             "    FAN CONTROL" => "    CONTROLE DAS VENTOINHAS",
-            "Left/Right  +/-1000 RPM target     Enter  Apply both" => "←/→  Ajustar em 1000 RPM    Enter  Aplicar ambos",
-            "Opening NitroSense can restore the saved scenario." => "Abrir o NitroSense pode restaurar o cenário salvo.",
+            "Left/Right  +/-1000 RPM target     Enter  Apply both" => {
+                "←/→  Ajustar em 1000 RPM    Enter  Aplicar ambos"
+            }
+            "Opening NitroSense can restore the saved scenario." => {
+                "Abrir o NitroSense pode restaurar o cenário salvo."
+            }
             "Refreshing readings..." => "Atualizando leituras...",
             "Reading device..." => "Lendo dispositivo...",
-            "Some readings unavailable. Press R to retry." => "Leituras indisponíveis. Pressione R para tentar de novo.",
-            "Recent readings. Press R to refresh." => "Leituras recentes. Pressione R para atualizar.",
+            "Some readings unavailable. Press R to retry." => {
+                "Leituras indisponíveis. Pressione R para tentar de novo."
+            }
+            "Recent readings. Press R to refresh." => {
+                "Leituras recentes. Pressione R para atualizar."
+            }
             "Device reader stopped." => "A leitura do dispositivo foi interrompida.",
             "Some settings could not be read." => "Não foi possível ler algumas configurações.",
             "Device settings updated." => "Configurações atualizadas.",
             "Service snapshot updated." => "Leituras do serviço atualizadas.",
             "Reading firmware..." => "Lendo firmware...",
-            "Tuning fans... up to 3 checks of 3 seconds each." => "Ajustando ventoinhas... até 3 verificações de 3 s.",
+            "Tuning fans... up to 3 checks of 3 seconds each." => {
+                "Ajustando ventoinhas... até 3 verificações de 3 s."
+            }
             "Applying and checking..." => "Aplicando e verificando...",
             "Could not save language." => "Não foi possível salvar o idioma.",
             "WMI unavailable." => "WMI indisponível.",
@@ -138,20 +186,32 @@ impl Dashboard {
             "Acer SDK bridge disconnected." => "Conexão com o SDK da Acer perdida.",
             "Device query failed." => "Falha ao consultar o dispositivo.",
             "Invalid firmware state." => "Estado do firmware inválido.",
-            "Missing fan control data. No change made." => "Faltam dados de controle. Nenhuma alteração feita.",
+            "Missing fan control data. No change made." => {
+                "Faltam dados de controle. Nenhuma alteração feita."
+            }
             _ => text,
         }
     }
 
     fn status_text(&self) -> String {
         let text = self.tr(&self.message);
-        if !self.pt { return text.into(); }
+        if !self.pt {
+            return text.into();
+        }
         for (prefix, translated) in [
-            ("AcerAgentService unavailable", "AcerAgentService indisponível"),
-            ("Near target", "Próximo do alvo"), ("Off target", "Fora do alvo"),
-            ("mode ", "Modo "), ("fan ", "Ventoinha "), ("Firmware", "Firmware"),
-            ("mode:", "Modo:"), ("fan:", "Ventoinha:"),
-            ("battery-limit:", "Limite de carga:"), ("backlight-timeout:", "Luz do teclado:"),
+            (
+                "AcerAgentService unavailable",
+                "AcerAgentService indisponível",
+            ),
+            ("Near target", "Próximo do alvo"),
+            ("Off target", "Fora do alvo"),
+            ("mode ", "Modo "),
+            ("fan ", "Ventoinha "),
+            ("Firmware", "Firmware"),
+            ("mode:", "Modo:"),
+            ("fan:", "Ventoinha:"),
+            ("battery-limit:", "Limite de carga:"),
+            ("backlight-timeout:", "Luz do teclado:"),
             ("usb-charging:", "Carga USB:"),
         ] {
             if let Some(rest) = text.strip_prefix(prefix) {
@@ -162,15 +222,29 @@ impl Dashboard {
                     .replace("Saved for battery.", "Salvo para bateria.")
                     .replace("Verified after 3 s.", "Verificado após 3 s.")
                     .replace("no 30 s timeout", "sem temporizador")
-                    .replace("unknown cutoff", "limite desconhecido").replace("cutoff ", "limite ");
-                for key in ["quiet","balanced","performance","auto","max","custom","on","off"] {
-                    result = result.replace(&format!(" {key} "), &format!(" {} ", self.tr(key)))
+                    .replace("unknown cutoff", "limite desconhecido")
+                    .replace("cutoff ", "limite ");
+                for key in [
+                    "quiet",
+                    "balanced",
+                    "performance",
+                    "auto",
+                    "max",
+                    "custom",
+                    "on",
+                    "off",
+                ] {
+                    result = result
+                        .replace(&format!(" {key} "), &format!(" {} ", self.tr(key)))
                         .replace(&format!(" {key}."), &format!(" {}.", self.tr(key)));
                 }
                 return result;
             }
         }
-        if let Some((mode, supply)) = text.strip_prefix("Cannot use ").and_then(|s| s.split_once(" with power source '")) {
+        if let Some((mode, supply)) = text
+            .strip_prefix("Cannot use ")
+            .and_then(|s| s.split_once(" with power source '"))
+        {
             let power = supply.trim_end_matches("'.");
             return format!("Modo {} indisponível na {}.", self.tr(mode), self.tr(power));
         }
@@ -182,21 +256,31 @@ impl Dashboard {
     }
 
     fn fan_targets(&self) -> [u64; 2] {
-        self.targets.unwrap_or_else(|| ["cpu","gpu"].map(|key| {
-            let current = self.speeds[key].as_u64()
-                .filter(|v| (1..=20000).contains(v)).unwrap_or(4000);
-            (current.div_ceil(fan::STEP) * fan::STEP).min(fan::LAST)
-        }))
+        self.targets.unwrap_or_else(|| {
+            ["cpu", "gpu"].map(|key| {
+                let current = self.speeds[key]
+                    .as_u64()
+                    .filter(|v| (1..=20000).contains(v))
+                    .unwrap_or(4000);
+                (current.div_ceil(fan::STEP) * fan::STEP).min(fan::LAST)
+            })
+        })
     }
 
     fn navigate(&mut self, code: KeyCode) {
-        let count = if self.device_page { device::KEYS.len() * 2 } else { CUSTOM + 2 };
+        let count = if self.device_page {
+            device::KEYS.len() * 2
+        } else {
+            CUSTOM + 2
+        };
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.selected = (self.selected + count - 1) % count,
             KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1) % count,
             KeyCode::Char(c @ '1'..='8') => {
                 let i = c as usize - '1' as usize;
-                if i < count { self.selected = i; }
+                if i < count {
+                    self.selected = i;
+                }
             }
             KeyCode::Left | KeyCode::Right if self.custom_selected() => {
                 let mut targets = self.fan_targets();
@@ -227,10 +311,17 @@ impl Dashboard {
         let page = &self.pages[devices as usize];
         self.failed = page.task.is_none() && page.failed;
         self.message = if page.task.is_some() {
-            if page.updated.is_some() { "Refreshing readings..." } else { "Reading device..." }
+            if page.updated.is_some() {
+                "Refreshing readings..."
+            } else {
+                "Reading device..."
+            }
         } else if page.failed {
             "Some readings unavailable. Press R to retry."
-        } else { "Recent readings. Press R to refresh." }.into();
+        } else {
+            "Recent readings. Press R to refresh."
+        }
+        .into();
     }
 
     fn switch_page(&mut self) {
@@ -242,12 +333,17 @@ impl Dashboard {
     fn finish(&mut self, devices: bool) {
         let page = &mut self.pages[devices as usize];
         let Some(task) = page.task.take() else { return };
-        let result = task.join().unwrap_or_else(|_| Err("Device reader stopped.".into()));
+        let result = task
+            .join()
+            .unwrap_or_else(|_| Err("Device reader stopped.".into()));
         page.updated = Some(Instant::now());
         let message = match result {
             Ok(Snapshot::Settings(rows)) => {
                 self.settings = rows;
-                if device::KEYS.iter().any(|k| self.settings[*k]["error"].is_string()) {
+                if device::KEYS
+                    .iter()
+                    .any(|k| self.settings[*k]["error"].is_string())
+                {
                     Err("Some settings could not be read.".into())
                 } else {
                     Ok("Device settings updated.".into())
@@ -279,7 +375,11 @@ impl Dashboard {
     fn collect_ready(&mut self) -> bool {
         let mut changed = false;
         for devices in [false, true] {
-            if self.pages[devices as usize].task.as_ref().is_some_and(JoinHandle::is_finished) {
+            if self.pages[devices as usize]
+                .task
+                .as_ref()
+                .is_some_and(JoinHandle::is_finished)
+            {
                 self.finish(devices);
                 // Warm the other tab once, after the initial SDK process has closed.
                 if !devices && self.pages[1].updated.is_none() && self.pages[1].task.is_none() {
@@ -295,21 +395,27 @@ impl Dashboard {
         if self.device_page {
             let key = device::KEYS[self.selected / 2];
             let op = if self.selected % 2 == 0 { "on" } else { "off" };
-            let response = device::execute(key,op);
+            let response = device::execute(key, op);
             self.settings[key] = match &response {
                 Ok(row) => row.clone(),
                 Err(error) => serde_json::json!({"setting":key,"error":error}),
             };
-            return response.map(|v|device::describe(&v));
+            return response.map(|v| device::describe(&v));
         }
         let mut sdk = Session::open()?;
         let (action, result) = if self.custom_selected() {
             let target = self.fan_targets();
             self.targets = Some(target);
-            (Action::Custom(target), crate::persist::custom(&mut sdk,target))
+            (
+                Action::Custom(target),
+                crate::persist::custom(&mut sdk, target),
+            )
         } else {
-            let (kind,target) = OPTIONS[self.selected];
-            (Action::Change(kind,target.into()), crate::persist::remember(&mut sdk,kind,target))
+            let (kind, target) = OPTIONS[self.selected];
+            (
+                Action::Change(kind, target.into()),
+                crate::persist::remember(&mut sdk, kind, target),
+            )
         };
         self.state = control::status(&mut sdk).unwrap_or_default();
         self.speeds = control::rpm(&mut sdk).unwrap_or_default();
@@ -324,81 +430,226 @@ impl Dashboard {
 
     fn draw(&self) -> io::Result<()> {
         let mut out = stdout().lock();
-        let (width,height) = terminal::size()?;
-        let left = width.saturating_sub(72)/2;
-        let top = height.saturating_sub(21)/2;
-        queue!(out,Clear(ClearType::All))?;
-        let mut row = |y:u16, color:Color, line:&str| -> io::Result<()> {
-            let text: String = self.tr(line).chars().filter(|c| !c.is_control()).take(width.saturating_sub(left+1) as usize).collect();
-            queue!(out,MoveTo(left,top+y),Fg(color),Print(text))
+        let (width, height) = terminal::size()?;
+        let left = width.saturating_sub(72) / 2;
+        let top = height.saturating_sub(21) / 2;
+        queue!(out, Clear(ClearType::All))?;
+        let mut row = |y: u16, color: Color, line: &str| -> io::Result<()> {
+            let text: String = self
+                .tr(line)
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(width.saturating_sub(left + 1) as usize)
+                .collect();
+            queue!(out, MoveTo(left, top + y), Fg(color), Print(text))
         };
         if width < 60 || height < 20 {
-            row(0,ORANGE,"Resize to 60 x 20 or larger. Q quits.")?;
+            row(0, ORANGE, "Resize to 60 x 20 or larger. Q quits.")?;
         } else if self.device_page {
-            row(0, ORANGE,"N I T R O   /   S E N S E                DEVICE SETTINGS")?;
-            row(1, MUTED, "----------------------------------------------------------")?;
-            let titles = ["BATTERY CHARGE LIMIT", "KEYBOARD BACKLIGHT", "POWER-OFF USB CHARGING"];
-            let labels = ["On    Limit to 80%", "Off   Allow full charge",
-                "On    Turn off after 30 seconds", "Off   Disable the 30-second timeout",
-                "On    Supply power while off", "Off   Stop power-off charging"];
-            for (index,key) in device::KEYS.iter().enumerate() {
+            row(
+                0,
+                ORANGE,
+                "N I T R O   /   S E N S E                DEVICE SETTINGS",
+            )?;
+            row(
+                1,
+                MUTED,
+                "----------------------------------------------------------",
+            )?;
+            let titles = [
+                "BATTERY CHARGE LIMIT",
+                "KEYBOARD BACKLIGHT",
+                "POWER-OFF USB CHARGING",
+            ];
+            let labels = [
+                "On    Limit to 80%",
+                "Off   Allow full charge",
+                "On    Turn off after 30 seconds",
+                "Off   Disable the 30-second timeout",
+                "On    Supply power while off",
+                "Off   Stop power-off charging",
+            ];
+            for (index, key) in device::KEYS.iter().enumerate() {
                 let y = 2 + 4 * index as u16;
                 let active = self.settings[*key]["enabled"].as_bool();
-                let state = match active { Some(true) => "on",Some(false) => "off",None if self.pages[1].task.is_some() => "loading...", None => "unavailable" };
-                row(y,MUTED,&format!("    {:<36} {}",self.tr(titles[index]),self.tr(state)))?;
+                let state = match active {
+                    Some(true) => "on",
+                    Some(false) => "off",
+                    None if self.pages[1].task.is_some() => "loading...",
+                    None => "unavailable",
+                };
+                row(
+                    y,
+                    MUTED,
+                    &format!("    {:<36} {}", self.tr(titles[index]), self.tr(state)),
+                )?;
                 for offset in 0..2 {
                     let i = index * 2 + offset;
                     let selected = self.selected == i;
                     let current = active == Some(offset == 0);
-                    let color = if selected {ORANGE} else if current {Color::Green} else {Color::White};
-                    row(y + 1 + offset as u16,color,&format!(" {}  {}   {:<39} {}",
-                        if selected {">"} else {" "},i+1,self.tr(labels[i]),if current {"*"} else {""}))?;
+                    let color = if selected {
+                        ORANGE
+                    } else if current {
+                        Color::Green
+                    } else {
+                        Color::White
+                    };
+                    row(
+                        y + 1 + offset as u16,
+                        color,
+                        &format!(
+                            " {}  {}   {:<39} {}",
+                            if selected { ">" } else { " " },
+                            i + 1,
+                            self.tr(labels[i]),
+                            if current { "*" } else { "" }
+                        ),
+                    )?;
                 }
             }
-            row(14,MUTED,"----------------------------------------------------------")?;
-            row(15,if self.failed {Color::Red} else {Color::Cyan}, &self.status_text())?;
-            row(16,MUTED,"Unavailable? Check 'nitrosense settings' for details.")?;
-            row(18,Color::White,"Up/Down or 1-6  Select     Enter  Apply     R  Refresh")?;
-            row(19,MUTED,"Tab  Performance    L  Language    Q  Quit")?;
+            row(
+                14,
+                MUTED,
+                "----------------------------------------------------------",
+            )?;
+            row(
+                15,
+                if self.failed { Color::Red } else { Color::Cyan },
+                &self.status_text(),
+            )?;
+            row(
+                16,
+                MUTED,
+                "Unavailable? Check 'nitrosense settings' for details.",
+            )?;
+            row(
+                18,
+                Color::White,
+                "Up/Down or 1-6  Select     Enter  Apply     R  Refresh",
+            )?;
+            row(19, MUTED, "Tab  Performance    L  Language    Q  Quit")?;
         } else {
             let s = &self.state;
-            row(0, ORANGE,"N I T R O   /   S E N S E                       ANV15-51")?;
-            row(1, MUTED, "----------------------------------------------------------")?;
-            row(2,Color::White,&format!("{} {:<12} {} {:<12} {} {}",
-                if self.pt {"Fonte"} else {"Power"}, self.tr(&label(s,"power").to_uppercase()),
-                if self.pt {"Modo"} else {"Mode"}, self.tr(label(s,"mode")),
-                if self.pt {"Vent."} else {"Fan"}, self.tr(label(s,"fan"))))?;
-            row(3,Color::White,&format!("CPU    {:<12} GPU   {:<14} WMI  {}",
-                speed(&self.speeds,"cpu"),speed(&self.speeds,"gpu"),
-                if self.firmware.is_empty() {"--"} else {self.tr(&self.firmware)}))?;
-            row(5,MUTED,"    PERFORMANCE MODE")?;
-            row(10,MUTED,"    FAN CONTROL")?;
-            for (i,(kind,name)) in OPTIONS.iter().enumerate() {
+            row(
+                0,
+                ORANGE,
+                "N I T R O   /   S E N S E                       ANV15-51",
+            )?;
+            row(
+                1,
+                MUTED,
+                "----------------------------------------------------------",
+            )?;
+            row(
+                2,
+                Color::White,
+                &format!(
+                    "{} {:<12} {} {:<12} {} {}",
+                    if self.pt { "Fonte" } else { "Power" },
+                    self.tr(&label(s, "power").to_uppercase()),
+                    if self.pt { "Modo" } else { "Mode" },
+                    self.tr(label(s, "mode")),
+                    if self.pt { "Vent." } else { "Fan" },
+                    self.tr(label(s, "fan"))
+                ),
+            )?;
+            row(
+                3,
+                Color::White,
+                &format!(
+                    "CPU    {:<12} GPU   {:<14} WMI  {}",
+                    speed(&self.speeds, "cpu"),
+                    speed(&self.speeds, "gpu"),
+                    if self.firmware.is_empty() {
+                        "--"
+                    } else {
+                        self.tr(&self.firmware)
+                    }
+                ),
+            )?;
+            row(5, MUTED, "    PERFORMANCE MODE")?;
+            row(10, MUTED, "    FAN CONTROL")?;
+            for (i, (kind, name)) in OPTIONS.iter().enumerate() {
                 let selected = i == self.selected;
-                let active = label(s,kind.key()) == *name;
-                let note = if active {"* current"} else if *name == "eco" {"battery"}
-                    else if *name == "performance" || *name == "quiet" {"AC"} else {""};
-                let color = if selected { ORANGE } else if active {Color::Green} else {Color::White};
-                row(6+i as u16+u16::from(i>=4), color, &format!(" {}  {}   {:<18} {}",
-                    if selected {">"} else {" "}, i+1,self.tr(name),self.tr(note)))?;
+                let active = label(s, kind.key()) == *name;
+                let note = if active {
+                    "* current"
+                } else if *name == "eco" {
+                    "battery"
+                } else if *name == "performance" || *name == "quiet" {
+                    "AC"
+                } else {
+                    ""
+                };
+                let color = if selected {
+                    ORANGE
+                } else if active {
+                    Color::Green
+                } else {
+                    Color::White
+                };
+                row(
+                    6 + i as u16 + u16::from(i >= 4),
+                    color,
+                    &format!(
+                        " {}  {}   {:<18} {}",
+                        if selected { ">" } else { " " },
+                        i + 1,
+                        self.tr(name),
+                        self.tr(note)
+                    ),
+                )?;
             }
             let custom = self.custom_selected();
             let targets = self.fan_targets();
             for (i, name) in ["CPU", "GPU"].iter().enumerate() {
                 let selected = self.selected == CUSTOM + i;
-                let color = if selected { ORANGE } else if label(s,"fan") == "custom" {
+                let color = if selected {
+                    ORANGE
+                } else if label(s, "fan") == "custom" {
                     Color::Green
-                } else { Color::White };
-                row(13+i as u16, color, &format!(" {}  {}   {} {}  {}",
-                    if selected {">"} else {" "}, 7+i, self.tr("custom"), name, slider(targets[i])))?;
+                } else {
+                    Color::White
+                };
+                row(
+                    13 + i as u16,
+                    color,
+                    &format!(
+                        " {}  {}   {} {}  {}",
+                        if selected { ">" } else { " " },
+                        7 + i,
+                        self.tr("custom"),
+                        name,
+                        slider(targets[i])
+                    ),
+                )?;
             }
-            row(16, if self.failed {Color::Red} else {Color::Cyan}, &self.status_text())?;
-            row(17, MUTED, if custom { "Left/Right  +/-1000 RPM target     Enter  Apply both" }
-                else { "Opening NitroSense can restore the saved scenario." })?;
-            row(18, Color::White,"Up/Down or 1-8  Select     Enter  Apply     R  Refresh")?;
-            row(19, MUTED,"Tab  Devices   W  Firmware   L  Language   Q  Quit")?;
+            row(
+                16,
+                if self.failed { Color::Red } else { Color::Cyan },
+                &self.status_text(),
+            )?;
+            row(
+                17,
+                MUTED,
+                if custom {
+                    "Left/Right  +/-1000 RPM target     Enter  Apply both"
+                } else {
+                    "Opening NitroSense can restore the saved scenario."
+                },
+            )?;
+            row(
+                18,
+                Color::White,
+                "Up/Down or 1-8  Select     Enter  Apply     R  Refresh",
+            )?;
+            row(
+                19,
+                MUTED,
+                "Tab  Devices   W  Firmware   L  Language   Q  Quit",
+            )?;
         }
-        queue!(out,ResetColor)?;
+        queue!(out, ResetColor)?;
         out.flush()
     }
 }
@@ -406,43 +657,66 @@ impl Dashboard {
 pub fn run() -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _guard = Screen;
-    execute!(stdout(),EnterAlternateScreen,Hide)?;
-    let mut ui = Dashboard { pt: crate::persist::portuguese(), ..Dashboard::default() };
+    execute!(stdout(), EnterAlternateScreen, Hide)?;
+    let mut ui = Dashboard {
+        pt: crate::persist::portuguese(),
+        ..Dashboard::default()
+    };
     ui.show_page(false);
     loop {
         ui.draw()?;
         // Sleep in the terminal event loop. Only use a timeout while a read is outstanding.
         while ui.pages.iter().any(|p| p.task.is_some()) {
-            if ui.collect_ready() { ui.draw()?; }
-            if !ui.pages.iter().any(|p| p.task.is_some()) ||
-                event::poll(Duration::from_millis(32))? { break; }
+            if ui.collect_ready() {
+                ui.draw()?;
+            }
+            if !ui.pages.iter().any(|p| p.task.is_some()) || event::poll(Duration::from_millis(32))?
+            {
+                break;
+            }
         }
         let code = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => {
-                if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {break;}
+                if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+                    break;
+                }
                 k.code
             }
             _ => continue,
         };
-        if matches!(code, KeyCode::Esc | KeyCode::Char('q'|'Q')) {break;}
-        let (width,height) = terminal::size()?;
-        if (width < 60 || height < 20) && code == KeyCode::Enter {continue;}
+        if matches!(code, KeyCode::Esc | KeyCode::Char('q' | 'Q')) {
+            break;
+        }
+        let (width, height) = terminal::size()?;
+        if (width < 60 || height < 20) && code == KeyCode::Enter {
+            continue;
+        }
         match code {
-            KeyCode::Char('l'|'L') => {
+            KeyCode::Char('l' | 'L') => {
                 ui.pt = !ui.pt;
                 if crate::persist::save_language(ui.pt).is_err() {
                     ui.report(Err("Could not save language.".into()));
                 }
             }
             KeyCode::Tab | KeyCode::BackTab => ui.switch_page(),
-            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right |
-            KeyCode::Char('k'|'j'|'1'..='8') => ui.navigate(code),
-            KeyCode::Char('r'|'R') => ui.show_page(true),
-            KeyCode::Enter | KeyCode::Char('w'|'W') if code == KeyCode::Enter || !ui.device_page => {
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Char('k' | 'j' | '1'..='8') => ui.navigate(code),
+            KeyCode::Char('r' | 'R') => ui.show_page(true),
+            KeyCode::Enter | KeyCode::Char('w' | 'W')
+                if code == KeyCode::Enter || !ui.device_page =>
+            {
                 ui.failed = false;
-                ui.message = if code != KeyCode::Enter { "Reading firmware..." }
-                    else if ui.custom_selected() { "Tuning fans... up to 3 checks of 3 seconds each." }
-                    else { "Applying and checking..." }.into();
+                ui.message = if code != KeyCode::Enter {
+                    "Reading firmware..."
+                } else if ui.custom_selected() {
+                    "Tuning fans... up to 3 checks of 3 seconds each."
+                } else {
+                    "Applying and checking..."
+                }
+                .into();
                 ui.draw()?;
                 // Consume any older snapshot before applying, never after the verified write.
                 ui.finish(ui.device_page);
@@ -455,8 +729,8 @@ pub fn run() -> io::Result<()> {
                 } else {
                     ui.firmware.clear();
                     service::hardware().map(|v| {
-                        ui.firmware = label(&v,"mode").into();
-                        render(&Action::Hardware,&v)
+                        ui.firmware = label(&v, "mode").into();
+                        render(&Action::Hardware, &v)
                     })
                 };
                 ui.report(result);
@@ -475,15 +749,22 @@ mod tests {
 
     #[test]
     fn language_switch_preserves_dashboard_state() {
-        let mut ui = Dashboard { selected: CUSTOM, targets: Some([3000,4000]),
-            message: "mode is already balanced. Saved for battery.".into(), ..Dashboard::default() };
+        let mut ui = Dashboard {
+            selected: CUSTOM,
+            targets: Some([3000, 4000]),
+            message: "mode is already balanced. Saved for battery.".into(),
+            ..Dashboard::default()
+        };
         ui.pt = true;
         assert_eq!(ui.tr("BATTERY CHARGE LIMIT"), "LIMITE DE CARGA DA BATERIA");
-        assert_eq!(ui.status_text(), "Modo já está em equilibrado. Salvo para bateria.");
+        assert_eq!(
+            ui.status_text(),
+            "Modo já está em equilibrado. Salvo para bateria."
+        );
         ui.pt = false;
         assert_eq!(ui.status_text(), ui.message);
         assert!(ui.custom_selected());
-        assert_eq!(ui.fan_targets(), [3000,4000]);
+        assert_eq!(ui.fan_targets(), [3000, 4000]);
     }
 
     #[test]
@@ -492,16 +773,20 @@ mod tests {
         ui.speeds = json!({"cpu": 2910, "gpu": 4500});
         ui.navigate(KeyCode::Char('7'));
         assert!(ui.custom_selected());
-        assert_eq!(ui.fan_targets(), [3000,5000]);
+        assert_eq!(ui.fan_targets(), [3000, 5000]);
         ui.navigate(KeyCode::Right);
-        assert_eq!(ui.fan_targets(), [4000,5000]);
+        assert_eq!(ui.fan_targets(), [4000, 5000]);
         ui.navigate(KeyCode::Char('8'));
         ui.navigate(KeyCode::Left);
-        assert_eq!(ui.fan_targets(), [4000,4000]);
-        for _ in 0..12 { ui.navigate(KeyCode::Right); }
-        assert_eq!(ui.fan_targets(), [4000,fan::LAST]);
-        for _ in 0..12 { ui.navigate(KeyCode::Left); }
-        assert_eq!(ui.fan_targets(), [4000,fan::STEP]);
+        assert_eq!(ui.fan_targets(), [4000, 4000]);
+        for _ in 0..12 {
+            ui.navigate(KeyCode::Right);
+        }
+        assert_eq!(ui.fan_targets(), [4000, fan::LAST]);
+        for _ in 0..12 {
+            ui.navigate(KeyCode::Left);
+        }
+        assert_eq!(ui.fan_targets(), [4000, fan::STEP]);
         ui.navigate(KeyCode::Down);
         assert_eq!(ui.selected, 0);
         ui.device_page = true;
@@ -516,7 +801,9 @@ mod tests {
         let mut ui = Dashboard::default();
         ui.pages[0].updated = Some(Instant::now());
         let (tx, rx) = mpsc::channel();
-        ui.pages[1].task = Some(thread::spawn(move || rx.recv_timeout(Duration::from_secs(2)).unwrap()));
+        ui.pages[1].task = Some(thread::spawn(move || {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap()
+        }));
         let id = ui.pages[1].task.as_ref().unwrap().thread().id();
         for _ in 0..10 {
             ui.switch_page();
@@ -527,7 +814,10 @@ mod tests {
         assert_eq!(ui.pages[1].task.as_ref().unwrap().thread().id(), id);
         assert!(ui.pages[0].task.is_none());
         let message = ui.message.clone();
-        tx.send(Ok(Snapshot::Settings(json!({"battery-limit":{"enabled":true}})))).unwrap();
+        tx.send(Ok(Snapshot::Settings(
+            json!({"battery-limit":{"enabled":true}}),
+        )))
+        .unwrap();
         ui.finish(true);
         assert_eq!(ui.message, message);
         ui.switch_page();

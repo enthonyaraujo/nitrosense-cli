@@ -2,44 +2,73 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub type AppResult<T> = Result<T, String>;
-pub const MODES: &[(u64, &str)] = &[(0,"quiet"), (1,"balanced"), (4,"performance"), (6,"eco")];
-pub const FANS: &[(u64, &str)] = &[(0,"auto"), (1,"max")];
+pub const MODES: &[(u64, &str)] = &[
+    (0, "quiet"),
+    (1, "balanced"),
+    (4, "performance"),
+    (6, "eco"),
+];
+pub const FANS: &[(u64, &str)] = &[(0, "auto"), (1, "max")];
 const CONFIG: &str = r"C:\ProgramData\OEM\NitroSense\ProfilePool\config.json";
 
 pub trait Acer {
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value>;
-    fn get(&mut self, op: &str) -> AppResult<Value> { self.call(op, Value::Null) }
+    fn get(&mut self, op: &str) -> AppResult<Value> {
+        self.call(op, Value::Null)
+    }
 }
 
 fn num(value: &Value) -> AppResult<u64> {
-    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
         .ok_or_else(|| "Invalid numeric response from Acer.".into())
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-pub enum Setting { Mode, Fan }
+pub enum Setting {
+    Mode,
+    Fan,
+}
 
 impl Setting {
     pub fn key(self) -> &'static str {
-        match self { Self::Mode => "mode", Self::Fan => "fan" }
+        match self {
+            Self::Mode => "mode",
+            Self::Fan => "fan",
+        }
     }
 
     pub fn options(self) -> &'static [(u64, &'static str)] {
-        match self { Self::Mode => MODES, Self::Fan => FANS }
+        match self {
+            Self::Mode => MODES,
+            Self::Fan => FANS,
+        }
     }
 
     fn name(self, code: u64) -> &'static str {
-        if self == Self::Fan && code == 2 { return "custom"; }
-        self.options().iter().find(|(id,_)| *id == code).map_or("unknown", |(_,v)| *v)
+        if self == Self::Fan && code == 2 {
+            return "custom";
+        }
+        self.options()
+            .iter()
+            .find(|(id, _)| *id == code)
+            .map_or("unknown", |(_, v)| *v)
     }
 
     pub fn code(self, name: &str) -> AppResult<u64> {
-        self.options().iter().find(|(_,v)| *v == name).map(|(v,_)| *v)
+        self.options()
+            .iter()
+            .find(|(_, v)| *v == name)
+            .map(|(v, _)| *v)
             .ok_or_else(|| format!("Invalid {}. Use 'nitrosense --help'.", self.key()))
     }
 
     fn read(self, value: &Value) -> AppResult<u64> {
-        match self { Self::Mode => num(value), Self::Fan => num(&value["mode"]) }
+        match self {
+            Self::Mode => num(value),
+            Self::Fan => num(&value["mode"]),
+        }
     }
 }
 
@@ -52,7 +81,7 @@ pub(crate) fn power(value: &Value) -> AppResult<&'static str> {
 }
 
 pub(crate) fn available(supply: &str, code: u64) -> bool {
-    matches!((supply,code), ("ac",0|1|4) | ("battery",1|6))
+    matches!((supply, code), ("ac", 0 | 1 | 4) | ("battery", 1 | 6))
 }
 
 pub fn decode_wmi(raw: u64) -> AppResult<Value> {
@@ -73,10 +102,17 @@ pub(crate) fn parse_profiles(text: &str) -> AppResult<Value> {
         .map_err(|_| "Invalid scenario file.")?;
     let scenario = &config["Scenario"];
     let active = num(&scenario["active"])?;
-    let items = scenario["profiles"].as_array().ok_or("No saved scenarios.")?;
+    let items = scenario["profiles"]
+        .as_array()
+        .ok_or("No saved scenarios.")?;
     let mut rows = Vec::new();
-    for (index,p) in items.iter().enumerate() {
-        let name: String = p["name"].as_str().unwrap_or("?").chars().filter(|c| !c.is_control()).collect();
+    for (index, p) in items.iter().enumerate() {
+        let name: String = p["name"]
+            .as_str()
+            .unwrap_or("?")
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
         rows.push(json!({
             "name":name, "active":index as u64 == active,
             "ac": Setting::Mode.name(num(&p["opMode"])?),
@@ -104,16 +140,25 @@ pub fn rpm(acer: &mut impl Acer) -> AppResult<Value> {
     let values = acer.get("rpm")?;
     let cpu = num(&values["cpu"]).ok();
     let gpu = num(&values["gpu"]).ok();
-    if cpu.is_none() && gpu.is_none() { return Err("Fan speeds unavailable.".into()); }
+    if cpu.is_none() && gpu.is_none() {
+        return Err("Fan speeds unavailable.".into());
+    }
     Ok(json!({"cpu":cpu, "gpu":gpu}))
 }
 
-pub fn change(acer: &mut impl Acer, setting: Setting, target: &str, wait: impl Fn(Duration)) -> AppResult<Value> {
+pub fn change(
+    acer: &mut impl Acer,
+    setting: Setting,
+    target: &str,
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
     let code = setting.code(target)?;
     let current = acer.get(setting.key())?;
     let before = setting.read(&current)?;
     if before == code {
-        return Ok(json!({"changed":false,"setting":setting.key(),"previous":target,"current":target}));
+        return Ok(
+            json!({"changed":false,"setting":setting.key(),"previous":target,"current":target}),
+        );
     }
     match setting {
         Setting::Mode => {
@@ -129,19 +174,28 @@ pub fn change(acer: &mut impl Acer, setting: Setting, target: &str, wait: impl F
             acer.call("set-mode", json!(code))?;
         }
         Setting::Fan => {
-            if !acer.get("fans")?.as_array().is_some_and(|v| !v.is_empty()) ||
-               !current["custom_fan_data"].is_array() {
+            if !acer.get("fans")?.as_array().is_some_and(|v| !v.is_empty())
+                || !current["custom_fan_data"].is_array()
+            {
                 return Err("Missing fan control data. No change made.".into());
             }
-            acer.call("set-fan", json!({"mode":code,"custom_fan_data":current["custom_fan_data"]}))?;
+            acer.call(
+                "set-fan",
+                json!({"mode":code,"custom_fan_data":current["custom_fan_data"]}),
+            )?;
         }
     }
     for ms in [500, 2500] {
         wait(Duration::from_millis(ms));
         let actual = setting.read(&acer.get(setting.key())?)?;
         if actual != code {
-            return Err(format!("Change not confirmed. Acer reported {}.", setting.name(actual)));
+            return Err(format!(
+                "Change not confirmed. Acer reported {}.",
+                setting.name(actual)
+            ));
         }
     }
-    Ok(json!({"changed":true,"setting":setting.key(),"previous":setting.name(before),"current":target}))
+    Ok(
+        json!({"changed":true,"setting":setting.key(),"previous":setting.name(before),"current":target}),
+    )
 }

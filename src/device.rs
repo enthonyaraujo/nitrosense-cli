@@ -7,8 +7,12 @@ pub const KEYS: [&str; 3] = ["battery-limit", "backlight-timeout", "usb-charging
 
 fn read_timeout(sdk: &mut impl Acer) -> AppResult<bool> {
     let v = sdk.get("backlight")?;
-    if v == 1 || v == "1" || v == true { return Ok(true); }
-    if v == 0 || v == "0" || v == false { return Ok(false); }
+    if v == 1 || v == "1" || v == true {
+        return Ok(true);
+    }
+    if v == 0 || v == "0" || v == false {
+        return Ok(false);
+    }
     Err("Unknown keyboard timeout state.".into())
 }
 
@@ -29,8 +33,10 @@ pub(crate) fn keyboard(sdk: &mut impl Acer, op: &str, wait: impl Fn(Duration)) -
             }
         }
     }
-    Ok(json!({"setting":"backlight-timeout","enabled":enabled,"changed":changed,
-              "timeoutSeconds": enabled.then_some(30)}))
+    Ok(
+        json!({"setting":"backlight-timeout","enabled":enabled,"changed":changed,
+              "timeoutSeconds": enabled.then_some(30)}),
+    )
 }
 
 pub fn execute(key: &str, op: &str) -> AppResult<Value> {
@@ -49,20 +55,24 @@ pub fn settings() -> Value {
     let batch = service::wmi_settings();
     for key in ["battery-limit", "usb-charging"] {
         rows[key] = match &batch {
-            Ok(data) if data[key]["setting"] == key &&
-                (data[key]["enabled"].is_boolean() || data[key]["error"].is_string()) => data[key].clone(),
+            Ok(data)
+                if data[key]["setting"] == key
+                    && (data[key]["enabled"].is_boolean() || data[key]["error"].is_string()) =>
+            {
+                data[key].clone()
+            }
             Ok(_) => json!({"setting":key, "error":"Invalid firmware state."}),
             Err(error) => json!({"setting":key, "error":error}),
         };
     }
     let key = "backlight-timeout";
-    rows[key] = execute(key, "status")
-        .unwrap_or_else(|error| json!({"setting":key, "error":error}));
+    rows[key] =
+        execute(key, "status").unwrap_or_else(|error| json!({"setting":key, "error":error}));
     rows
 }
 
 pub fn describe(v: &Value) -> String {
-    let key = crate::label(v,"setting");
+    let key = crate::label(v, "setting");
     if let Some(error) = v["error"].as_str() {
         return format!("{key}: unavailable ({error})");
     }
@@ -71,9 +81,14 @@ pub fn describe(v: &Value) -> String {
     let detail = match key {
         "battery-limit" => format!("{}%", v["limitPercent"]),
         "backlight-timeout" => (if enabled { "30 s" } else { "no 30 s timeout" }).to_owned(),
-        _ => v["cutoffPercent"].as_u64().map_or_else(
-            || "unknown cutoff".into(), |n| format!("cutoff {n}%")),
+        _ => v["cutoffPercent"]
+            .as_u64()
+            .map_or_else(|| "unknown cutoff".into(), |n| format!("cutoff {n}%")),
     };
-    let confirmation = if v["changed"] == true { " | Verified after 3 s." } else { "" };
+    let confirmation = if v["changed"] == true {
+        " | Verified after 3 s."
+    } else {
+        ""
+    };
     format!("{key}: {state} ({detail}){confirmation}")
 }

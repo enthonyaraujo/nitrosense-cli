@@ -3,9 +3,9 @@ mod device;
 mod fan;
 mod persist;
 mod service;
-mod tui;
 #[cfg(test)]
 mod tests;
+mod tui;
 
 use control::{AppResult, Setting};
 use serde_json::{json, Value};
@@ -18,8 +18,18 @@ const HELP: &str = include_str!("help.txt");
 #[derive(Debug, PartialEq)]
 enum Action {
     Custom([u64; 2]),
-    Settings, Device(String,String),
-    Help, Version, Tui, Status, Hardware, Rpm, Profiles, Startup(String), Persist(String), Change(Setting,String)
+    Settings,
+    Device(String, String),
+    Help,
+    Version,
+    Tui,
+    Status,
+    Hardware,
+    Rpm,
+    Profiles,
+    Startup(String),
+    Persist(String),
+    Change(Setting, String),
 }
 
 fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
@@ -32,23 +42,32 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["status"] => Ok(Action::Status),
         ["hardware"] => Ok(Action::Hardware),
         ["rpm"] => Ok(Action::Rpm),
-        ["fan","custom",rpm] => Ok(Action::Custom([fan::target(rpm)?; 2])),
-        ["fan","custom",cpu,gpu] => Ok(Action::Custom([fan::target(cpu)?, fan::target(gpu)?])),
+        ["fan", "custom", rpm] => Ok(Action::Custom([fan::target(rpm)?; 2])),
+        ["fan", "custom", cpu, gpu] => Ok(Action::Custom([fan::target(cpu)?, fan::target(gpu)?])),
         ["profiles"] => Ok(Action::Profiles),
         ["settings"] => Ok(Action::Settings),
         [key] if device::KEYS.contains(key) => Ok(Action::Device(key.to_string(), "status".into())),
-        [key, op] if device::KEYS.contains(key) && matches!(*op,"status" | "on" | "off") =>
-            Ok(Action::Device(key.to_string(), op.to_string())),
-        ["persist"] | ["persist","status"] => Ok(Action::Persist("status".into())),
-        ["persist", op] if matches!(*op, "enable" | "disable" | "apply" | "save") => Ok(Action::Persist(op.to_string())),
-        ["startup"] | ["startup","status"] => Ok(Action::Startup("status".into())),
-        ["startup", op] if matches!(*op, "disable" | "restore") => Ok(Action::Startup(op.to_string())),
+        [key, op] if device::KEYS.contains(key) && matches!(*op, "status" | "on" | "off") => {
+            Ok(Action::Device(key.to_string(), op.to_string()))
+        }
+        ["persist"] | ["persist", "status"] => Ok(Action::Persist("status".into())),
+        ["persist", op] if matches!(*op, "enable" | "disable" | "apply" | "save") => {
+            Ok(Action::Persist(op.to_string()))
+        }
+        ["startup"] | ["startup", "status"] => Ok(Action::Startup("status".into())),
+        ["startup", op] if matches!(*op, "disable" | "restore") => {
+            Ok(Action::Startup(op.to_string()))
+        }
         [key @ ("mode" | "fan"), target] => {
-            let setting = if *key == "mode" { Setting::Mode } else { Setting::Fan };
+            let setting = if *key == "mode" {
+                Setting::Mode
+            } else {
+                Setting::Fan
+            };
             setting.code(target)?;
             Ok(Action::Change(setting, target.to_string()))
         }
-        _ => Err("Invalid command. Run 'nitrosense --help' for usage.".into())
+        _ => Err("Invalid command. Run 'nitrosense --help' for usage.".into()),
     }
 }
 
@@ -57,41 +76,70 @@ fn label<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 fn speed(value: &Value, key: &str) -> String {
-    value[key].as_u64().map_or("--".into(), |v| format!("{v} RPM"))
+    value[key]
+        .as_u64()
+        .map_or("--".into(), |v| format!("{v} RPM"))
 }
 
 fn render(action: &Action, v: &Value) -> String {
     match action {
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
-        Action::Status => format!("AcerAgentService {}  |  {}\nMode    {}\nFans    {}",
-            label(v,"service"),label(v,"power").to_uppercase(),label(v,"mode"),
-            v["fanPreference"].as_str().unwrap_or_else(|| label(v,"fan"))),
-        Action::Hardware => format!("Firmware    {} ({})",label(v,"mode"),label(v,"code")),
+        Action::Status => format!(
+            "AcerAgentService {}  |  {}\nMode    {}\nFans    {}",
+            label(v, "service"),
+            label(v, "power").to_uppercase(),
+            label(v, "mode"),
+            v["fanPreference"]
+                .as_str()
+                .unwrap_or_else(|| label(v, "fan"))
+        ),
+        Action::Hardware => format!("Firmware    {} ({})", label(v, "mode"), label(v, "code")),
         Action::Device(..) => device::describe(v),
-        Action::Settings => device::KEYS.iter().map(|key| device::describe(&v[*key]))
-            .collect::<Vec<_>>().join("\n"),
-        Action::Startup(_) | Action::Persist(_) => label(v,"message").to_owned(),
-        Action::Rpm => format!("CPU    {}\nGPU    {}",speed(v,"cpu"),speed(v,"gpu")),
-        Action::Custom(_) => label(v,"message").to_owned(),
+        Action::Settings => device::KEYS
+            .iter()
+            .map(|key| device::describe(&v[*key]))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Action::Startup(_) | Action::Persist(_) => label(v, "message").to_owned(),
+        Action::Rpm => format!("CPU    {}\nGPU    {}", speed(v, "cpu"), speed(v, "gpu")),
+        Action::Custom(_) => label(v, "message").to_owned(),
         Action::Profiles => {
-            let mut lines = vec![format!("  {:<28} {:<14} {:<14} {}", "SAVED SCENARIO","AC","BATTERY","FANS")];
+            let mut lines = vec![format!(
+                "  {:<28} {:<14} {:<14} {}",
+                "SAVED SCENARIO", "AC", "BATTERY", "FANS"
+            )];
             for row in v.as_array().unwrap() {
-                lines.push(format!("{} {:<28} {:<14} {:<14} {}",
-                    if row["active"] == true { "*" } else { " " },label(row,"name"),
-                    label(row,"ac"),label(row,"battery"),label(row,"fan")));
+                lines.push(format!(
+                    "{} {:<28} {:<14} {:<14} {}",
+                    if row["active"] == true { "*" } else { " " },
+                    label(row, "name"),
+                    label(row, "ac"),
+                    label(row, "battery"),
+                    label(row, "fan")
+                ));
             }
-            lines.push("* Active in the saved file. Use 'nitrosense status' for live settings.".into());
+            lines.push(
+                "* Active in the saved file. Use 'nitrosense status' for live settings.".into(),
+            );
             lines.join("\n")
         }
         Action::Change(..) => {
             let message = if v["changed"] == true {
-                format!("{}: {} -> {}  |  Confirmed by Acer after 3 s.",
-                    label(v,"setting"),label(v,"previous"),label(v,"current"))
+                format!(
+                    "{}: {} -> {}  |  Confirmed by Acer after 3 s.",
+                    label(v, "setting"),
+                    label(v, "previous"),
+                    label(v, "current")
+                )
             } else {
-                format!("{} is already {}.",label(v,"setting"),label(v,"current"))
+                format!(
+                    "{} is already {}.",
+                    label(v, "setting"),
+                    label(v, "current")
+                )
             };
-            format!("{message} Saved for {}.",label(v,"savedFor"))
+            format!("{message} Saved for {}.", label(v, "savedFor"))
         }
         Action::Tui => String::new(),
     }
@@ -110,14 +158,16 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
         }
         Action::Hardware => service::hardware()?,
         Action::Settings => device::settings(),
-        Action::Device(key,op) => device::execute(key,op)?,
+        Action::Device(key, op) => device::execute(key, op)?,
         Action::Startup(operation) => service::startup(operation)?,
         Action::Persist(operation) => persist::run(operation)?,
         Action::Profiles => control::profiles()?,
         Action::Status => control::status(&mut Session::open()?)?,
         Action::Rpm => control::rpm(&mut Session::open()?)?,
         Action::Custom(rpm) => persist::custom(&mut Session::open()?, *rpm)?,
-        Action::Change(setting,target) => persist::remember(&mut Session::open()?, *setting,target)?,
+        Action::Change(setting, target) => {
+            persist::remember(&mut Session::open()?, *setting, target)?
+        }
     };
     if matches!(&action, Action::Startup(_)) && result["status"] == "unverified" {
         return Err(label(&result, "message").to_owned());
@@ -125,12 +175,16 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
     if machine {
         println!("{result}");
     } else {
-        println!("{}",render(&action,&result));
-        if matches!(action, Action::Change(Setting::Mode,_)) {
-            println!("Check with 'nitrosense hardware'. Opening NitroSense may restore the saved mode.");
+        println!("{}", render(&action, &result));
+        if matches!(action, Action::Change(Setting::Mode, _)) {
+            println!(
+                "Check with 'nitrosense hardware'. Opening NitroSense may restore the saved mode."
+            );
         }
     }
-    if matches!(action,Action::Settings) && device::KEYS.iter().any(|k| result[*k]["error"].is_string()) {
+    if matches!(action, Action::Settings)
+        && device::KEYS.iter().any(|k| result[*k]["error"].is_string())
+    {
         return Err("Some device settings were unavailable.".into());
     }
     Ok(())
@@ -144,8 +198,11 @@ fn main() -> ExitCode {
     match run(&args, machine) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            if machine { eprintln!("{}",json!({"error":err})); }
-            else { eprintln!("Error: {err}"); }
+            if machine {
+                eprintln!("{}", json!({"error":err}));
+            } else {
+                eprintln!("Error: {err}");
+            }
             ExitCode::FAILURE
         }
     }
