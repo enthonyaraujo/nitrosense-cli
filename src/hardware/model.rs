@@ -146,18 +146,9 @@ fn v15_check(report: &Value, id: &Identity) -> Result<(), &'static str> {
     {
         return Err("unrecognized Acer ACPI device");
     }
-    let mut interfaces = report["interfaces"]
-        .as_array()
-        .ok_or("missing WMI inventory")?
+    if ["sensors", "modes", "fans"]
         .iter()
-        .filter(|i| i["class"] == GAMING);
-    if interfaces
-        .next()
-        .is_none_or(|i| i["instances"] != json!([super::v15::INSTANCE]))
-        || interfaces.next().is_some()
-        || ["sensors", "modes", "fans"]
-            .iter()
-            .any(|k| report["interfaceEvidence"][*k] != "match")
+        .any(|k| report["interfaceEvidence"][*k] != "match")
     {
         return Err("missing or incompatible AcerGamingFunction");
     }
@@ -232,12 +223,17 @@ const METHODS: &[(&str, &str, &[&str])] = &[
 
 // Compare metadata only. An identical WMI signature cannot establish command semantics.
 fn evidence(report: &Value, class: &str, expected: &[&str]) -> &'static str {
-    let Some(item) = report["interfaces"]
+    let mut items = report["interfaces"]
         .as_array()
-        .and_then(|items| items.iter().find(|item| item["class"] == class))
-    else {
+        .into_iter()
+        .flatten()
+        .filter(|item| item["class"] == class);
+    let Some(item) = items.next() else {
         return "unknown";
     };
+    if items.next().is_some() {
+        return "ambiguous";
+    }
     let (Some(instances), Some(methods)) =
         (item["instances"].as_array(), item["methods"].as_array())
     else {
@@ -245,7 +241,7 @@ fn evidence(report: &Value, class: &str, expected: &[&str]) -> &'static str {
     };
     match instances.as_slice() {
         [] => "absent",
-        [one] if one == "other" => "other-instance",
+        [one] if one != super::v15::INSTANCE => "other-instance",
         [_] if expected
             .iter()
             .all(|name| methods.iter().any(|m| m == *name)) =>
@@ -321,7 +317,11 @@ pub fn detect() -> AppResult<Value> {
     if !report.is_object() {
         return Err("Invalid inventory.".into());
     }
-    Ok(classify(report, Identity::read().ok().as_ref()))
+    let mut report = classify(report, Identity::read().ok().as_ref());
+    if report["v15"]["metadataMatch"] == true {
+        report["v15"]["keyboardLayoutMatch"] = json!(super::smbios::keyboard_match());
+    }
+    Ok(report)
 }
 
 pub fn describe(report: &Value, pt: bool) -> String {
@@ -513,6 +513,16 @@ mod tests {
                     "interfaces":[{"class":GAMING,"instances":[super::super::v15::INSTANCE],"methods":methods}]
                 });
                 assert_eq!(classify(data.clone(), Some(&id))["access"], "v15-basic");
+                let mut devices = data.clone();
+                for (_, class, methods) in METHODS.iter().filter(|(_, c, _)| *c != GAMING) {
+                    devices["interfaces"].as_array_mut().unwrap().push(json!({
+                        "class":class, "instances":[super::super::v15::INSTANCE], "methods":methods
+                    }));
+                }
+                let report = classify(devices, Some(&id));
+                for key in ["battery", "apge"] {
+                    assert_eq!(report["interfaceEvidence"][key], "match");
+                }
                 count += 1;
                 for key in [
                     "agentHardwareIds",
@@ -535,6 +545,28 @@ mod tests {
             }
         }
         assert_eq!(count, 12);
+    }
+
+    #[test]
+    fn reject_duplicate_classes_and_wrong_device_instances() {
+        for &(_, class, methods) in METHODS.iter().filter(|(_, c, _)| *c != GAMING) {
+            let mut item = json!({"class":class, "instances":[super::super::v15::INSTANCE], "methods":methods});
+            assert_eq!(
+                evidence(&json!({"interfaces":[item,item]}), class, methods),
+                "ambiguous"
+            );
+            item["instances"][0] = json!(r"ACPI\PNP0C14\APGe_1");
+            assert_eq!(
+                evidence(&json!({"interfaces":[item]}), class, methods),
+                "other-instance"
+            );
+            item["instances"][0] = json!(super::super::v15::INSTANCE);
+            item["methods"].as_array_mut().unwrap().pop();
+            assert_eq!(
+                evidence(&json!({"interfaces":[item]}), class, methods),
+                "different"
+            );
+        }
     }
 
     #[test]

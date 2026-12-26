@@ -1,6 +1,7 @@
 mod gpu;
 pub mod model;
 mod settings;
+mod smbios;
 pub mod v15;
 mod wmi;
 
