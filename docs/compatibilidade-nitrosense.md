@@ -71,6 +71,23 @@ No ANV15-51 testado, a associação do modo 4 a +100 MHz em P0 e memória inalte
 3. Antes de liberar cada comando, testar em hardware real a leitura inicial, aplicação, releitura independente e restauração. Exercitar falha parcial, bateria, tomada, suspensão, login e desconexão durante Desempenho. Registrar resultados por recurso e versão de firmware.
 4. Manter o CLI independente. Usar perfis próprios revisados e testes com respostas gravadas sem identificadores pessoais. Não depender da pasta OEM ou dos serviços instalados. A política de escrita deve continuar restrita aos casos verificados.
 
+## Controles experimentais do Nitro V 15
+
+Na versão 0.4.0 o [backend básico](../src/hardware/v15.rs) aceita um subconjunto das operações. O [seletor](../src/hardware/model.rs) dá prioridade ao perfil completo do ANV15-51 V1.60. A tabela abaixo serve para identificar plataformas candidatas. Nenhuma entrada dessa tabela concede acesso à NVML.
+
+| Modelo | SUBSYS NVIDIA | DEV aceitos |
+|---|---|---|
+| Nitro ANV15-41 | 17581025 | 28A0, 28A1, 25AC, 25AD |
+| Nitro ANV15-42 | 18551025 | 28A1, 25AC |
+| Nitro ANV15-51 | 171E1025 | 25AC, 25AD, 28A1 |
+| Nitro ANV15-52 | 18541025 | 25AC, 25AD, 28A1 |
+
+1. A candidatura exige fabricante Acer, nome exato, placa informada, revisão com dois dígitos após V1. ou V2. e placa Sportage_RTH no ANV15-51. Essa regra de formato é uma escolha experimental do CLI. Não existe evidência de validação física para todas essas revisões.
+2. O inventário compara os dados CIM e do registro, exige uma NVIDIA com o par PCI correspondente, um ID ACPI 1025/165F com subsistema listado na extensão x64 e uma única instância AcerGamingFunction APGe_0 com as assinaturas esperadas. Em `detect --json`, `v15.metadataMatch` informa essa etapa. Se ela falhar, veja `v15.blockedBy` e `issues`.
+3. Antes de alterar qualquer configuração, o backend básico consulta a alimentação, a máscara 0x53, o modo atual, o comportamento das duas ventoinhas, os canais 1 e 4, as RPM e as temperaturas. Respostas divergentes bloqueiam a operação. Execute `nitrosense v15-check --json` para repetir apenas as leituras. O campo `controlProfile` identifica o perfil normal da máquina. `basicModes` e `basicFans` se referem apenas ao subconjunto básico.
+4. No perfil básico só são enviados os modos 0, 1 ou 6 respeitando a fonte e os comportamentos automático ou máximo. Não há transição de ou para Desempenho. Antes da escrita, o programa confere novamente modo, comportamento e fonte. Após uma escrita, verifica o resultado em 0,5 e 3 segundos. Em caso de erro não repete a escrita. A configuração pode ter mudado mesmo nesse caso. Verifique o estado atual com `status` e `rpm`.
+5. O teste local de leitura comparou os dois caminhos no ANV15-51 V1.60. O mesmo modo, a mesma alimentação e o mesmo comportamento das ventoinhas foram observados. As escritas do backend básico foram exercitadas em testes simulados. Faltam validações físicas das demais combinações e dos efeitos após desconexão, suspensão e reinicialização.
+
 ## Como obter o inventário
 
 Em Windows PowerShell na raiz do repositório, execute
