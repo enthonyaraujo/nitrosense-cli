@@ -1,8 +1,11 @@
-NitroSense CLI  |  Acer Nitro ANV15-51
+NitroSense CLI  |  Acer Nitro
 
 Usage: nitrosense [COMMAND] [--json]
 
 Commands:
+  detect               Identify this computer and inspect WMI signatures
+  v15-check            Run live read-only checks for Nitro V 15 basic control
+  models               List catalog evidence and verified BIOS versions
   tui                  Open the interactive dashboard (default)
   status               Show power, mode, fans and temperatures
   hardware             Read the firmware mode via WMI
@@ -44,12 +47,17 @@ Examples:
   nitrosense usb-charging on
 
 Use quiet or performance on AC power and eco on battery.
-Use an administrator terminal. Requires ANV15-51 BIOS V1.60.
-Performance requires the tested RTX 3050 6 GB and NVIDIA NVML.
-Performance uses +100 MHz on GPU P0. Switch to balanced to reset it.
+Use an administrator terminal for hardware commands. See detect --json.
+ANV15-41/42/51/52 candidates must pass identity and live firmware checks.
+V15 basic: quiet/balanced/performance/eco and fan auto/max/custom.
+Manual tuning requires two positive RPM readings. Use fan auto to exit.
+Device settings and login restore require a full profile.
+Performance requires AC, a matching PCI profile, NVML and the power monitor.
+P0 graphics +100 MHz, memory +0 or +200 MHz per Acer profile.
+Use v15-check to compare targets with readings. Balanced clears managed offsets.
 Custom tunes percentages using measured RPM. No continuous regulation.
 Press 7 (CPU) or 8 (GPU), adjust with Left/Right, then Enter to apply both.
 Omit on/off or use status to read a device setting.
 Only mode and fan preferences are restored at sign-in.
-Mode and fan changes start a Windows power event monitor.
+V15 basic starts the power monitor for Performance only.
 Setup stops the monitor automatically. Run power stop before manual replacement.

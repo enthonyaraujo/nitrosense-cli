@@ -10,6 +10,7 @@ mod tests;
 mod tui;
 
 use control::{AppResult, Setting};
+use hardware::{model, v15};
 use serde_json::{json, Value};
 use service::Session;
 use std::io::IsTerminal;
@@ -19,6 +20,9 @@ const HELP: &str = include_str!("help.txt");
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    V15Check,
+    Detect,
+    Models,
     DirectMode(String),
     Power(String),
     Custom([u64; 2]),
@@ -44,6 +48,9 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["help" | "-h" | "--help"] => Ok(Action::Help),
         ["--version" | "-V"] => Ok(Action::Version),
         ["status"] => Ok(Action::Status),
+        ["detect"] => Ok(Action::Detect),
+        ["v15-check"] => Ok(Action::V15Check),
+        ["models"] => Ok(Action::Models),
         ["hardware"] => Ok(Action::Hardware),
         ["rpm"] => Ok(Action::Rpm),
         ["fan", "custom", rpm] => Ok(Action::Custom([fan::target(rpm)?; 2])),
@@ -99,12 +106,35 @@ fn temperature(state: &Value, key: &str) -> String {
         .map_or("--".into(), |v| format!("{v} °C"))
 }
 
+fn clock_text(v: &Value) -> String {
+    let Some(core) = v["gpuOffsetMHz"].as_i64() else {
+        return String::new();
+    };
+    let mut text = format!("GPU P0: {core:+} MHz");
+    if let Some(ram) = v["gpuMemoryOffsetMHz"].as_i64() {
+        text.push_str(&format!("  |  VRAM P0: {ram:+} MHz"));
+    }
+    text
+}
+
 fn render(action: &Action, v: &Value) -> String {
     match action {
+        Action::Detect => model::describe(v, persist::portuguese()),
+        Action::V15Check => format!(
+            "{}  |  BIOS {}  |  V15 firmware check (read only)\n{}\nCPU {}  |  GPU {}\nAcer target on AC: GPU +{} MHz, VRAM +{} MHz{}",
+            label(v, "model"),
+            label(v, "bios"),
+            render(&Action::Status, v),
+            speed(&v["rpm"], "cpu"),
+            speed(&v["rpm"], "gpu"),
+            v["performanceTarget"]["coreMHz"],v["performanceTarget"]["memoryMHz"],
+            v["gpuError"].as_str().map(|e|format!("\nGPU check: {e}")).unwrap_or_default()
+        ),
+        Action::Models => model::list_text(v),
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
         Action::Status => format!(
-            "{}  |  {}\nMode    {}\nFans    {}\nCPU     {}  |  GPU  {}",
+            "{}  |  {}\nMode    {}\nFans    {}\nCPU     {}  |  GPU  {}{}",
             label(v, "service"),
             label(v, "power").to_uppercase(),
             label(v, "mode"),
@@ -112,7 +142,8 @@ fn render(action: &Action, v: &Value) -> String {
                 .as_str()
                 .unwrap_or_else(|| label(v, "fan")),
             temperature(v, "cpu"),
-            temperature(v, "gpu")
+            temperature(v, "gpu"),
+            if v["gpuOffsetMHz"].is_number(){format!("\n{}",clock_text(v))}else{String::new()}
         ),
         Action::Hardware => format!("Firmware    {} ({})", label(v, "mode"), label(v, "code")),
         Action::Device(..) => device::describe(v),
@@ -152,7 +183,7 @@ fn render(action: &Action, v: &Value) -> String {
         Action::DirectMode(_) => {
             let gpu = v["gpuOffsetMHz"]
                 .as_i64()
-                .map(|n| format!(" | GPU P0 {n:+} MHz"))
+                .map(|_| format!(" | {}",clock_text(v)))
                 .unwrap_or_default();
             format!(
                 "WMI mode {}{gpu} | Preferences unchanged.",
@@ -176,8 +207,11 @@ fn render(action: &Action, v: &Value) -> String {
             };
             let gpu = v["gpuOffsetMHz"]
                 .as_i64()
-                .map(|n| format!(" GPU P0 {n:+} MHz."))
+                .map(|_| format!(" {}.",clock_text(v)))
                 .unwrap_or_default();
+            if v["persistent"] == false {
+                return format!("{message}{gpu} Current session only.");
+            }
             format!("{message}{gpu} Saved for {}.", label(v, "savedFor"))
         }
         Action::Tui => String::new(),
@@ -187,24 +221,50 @@ fn render(action: &Action, v: &Value) -> String {
 fn run(args: &[&str], machine: bool) -> AppResult<()> {
     let action = parse(args, machine)?;
     let result = match &action {
+        Action::Detect => model::detect()?,
+        Action::V15Check => {
+            let mut probe = v15::check()?;
+            probe["access"] = json!("read-only");
+            probe
+        }
+        Action::Models => model::models(),
         Action::Help => json!({"help":HELP.trim_end()}),
         Action::Version => json!({"version":env!("CARGO_PKG_VERSION")}),
         Action::Tui => {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err("A terminal is required. Use 'nitrosense --help' for commands.".into());
             }
+            let (name, basic) = match (model::require_profile(), model::basic_model()) {
+                (Ok(p), _) => (p.model, false),
+                (_, Some(name)) => (name, true),
+                _ => return tui::inventory().map_err(|e| e.to_string()),
+            };
             if service::request_admin(false)? {
                 return Ok(());
             }
-            return tui::run().map_err(|e| e.to_string());
+            if basic && model::detect()?["access"] != "v15-basic" {
+                return tui::inventory().map_err(|e| e.to_string());
+            }
+            return tui::run(name, basic).map_err(|e| e.to_string());
         }
         Action::Hardware => service::hardware()?,
         Action::Settings => device::settings(),
         Action::Device(key, op) => device::execute(key, op)?,
-        Action::Startup(operation) => service::startup(operation)?,
+        Action::Startup(operation) => {
+            if operation == "disable" {
+                model::require_profile()?;
+            }
+            service::startup(operation)?
+        }
         Action::Persist(operation) => persist::run(operation)?,
         Action::Power(operation) => power::command(operation)?,
         Action::Profiles => control::profiles()?,
+        Action::Status if model::basic_model().is_some() => v15::check()?,
+        Action::Rpm if model::basic_model().is_some() => v15::check()?["rpm"].take(),
+        Action::Custom(rpm) if model::basic_model().is_some() => v15::custom(*rpm)?,
+        Action::Change(kind, target) if model::basic_model().is_some() => {
+            v15::change(*kind, target)?
+        }
         Action::Status => control::status(&mut Session::open()?)?,
         Action::Rpm => control::rpm(&mut Session::open()?)?,
         Action::Custom(rpm) => persist::custom(&mut Session::open()?, *rpm)?,
@@ -235,13 +295,18 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
 fn main() -> ExitCode {
     let mut argv: Vec<_> = std::env::args().skip(1).collect();
     if argv == ["--power-worker"] {
-        return if power::worker().is_ok() {
+        return if (model::require_profile().is_ok() || model::basic_model().is_some())
+            && power::worker().is_ok()
+        {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         };
     }
     if argv == ["--login"] {
+        if model::require_profile().is_err() {
+            return ExitCode::SUCCESS;
+        }
         return match service::request_admin(true) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) if persist::run("apply").is_ok() => ExitCode::SUCCESS,

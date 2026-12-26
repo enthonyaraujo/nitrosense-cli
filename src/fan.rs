@@ -91,7 +91,7 @@ fn send(
 pub const STEP: u64 = 1000;
 pub const LAST: u64 = 8000;
 const TOLERANCE: u64 = 250;
-const FLOOR: u64 = 30;
+pub(crate) const FLOOR: u64 = 30;
 
 pub fn target(s: &str) -> AppResult<u64> {
     s.parse::<u64>()

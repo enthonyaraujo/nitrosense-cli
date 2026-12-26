@@ -2,19 +2,37 @@
 
 **English** · [Português do Brasil](README.pt-BR.md)
 
-Control an Acer Nitro ANV15-51 from a Windows terminal. Version 0.3.0 uses Rust and the Windows WMI/ACPI interfaces. Hardware control works without Node.js, the Acer SDK, the NitroSense app or its services. Windows PowerShell handles installation, shortcuts and legacy startup tasks.
+Version 0.4.0 identifies Acer Nitro laptops and enables hardware control through verified profiles. The Rust WMI/ACPI backend works without Node.js, the Acer SDK, the NitroSense app or its services. Windows PowerShell handles inventory, installation, shortcuts and legacy startup tasks.
 
 ## Compatibility and setup
 
-- Windows x64 and **Nitro ANV15-51 with BIOS V1.60**. The CLI rejects other model and BIOS combinations.
-- Performance mode requires the NVIDIA driver with NVML and the verified RTX 3050 Laptop 6 GB (PCI 25AC, subsystem 171E1025).
+- Windows x64. The catalog covers 60 names found in Acer packages. The full profile is verified on **Nitro ANV15-51, Sportage_RTH board, BIOS V1.60**. Experimental basic controls are available for eligible Nitro V 15 systems. Other models remain inventory-only.
+- Use `nitrosense detect --json` to inspect hardware identity, PCI IDs, WMI instances and signatures. A `match` in `interfaceEvidence` confirms expected methods only. Firmware command semantics require independent testing. If `issues` reports restricted access, retry in an elevated terminal. See the [model investigation (Portuguese)](docs/compatibilidade-nitrosense.md).
+- Performance requires AC, an NVIDIA driver with NVML and one of the 12 documented PCI combinations. Only the RTX 3050 Laptop 6 GB (25AC/171E1025) has been tested on hardware. Other combinations are experimental.
 - Run `dist\NitroSense-CLI-Setup.exe` or use `dist\nitrosense.exe` directly. Use an administrator terminal for hardware commands. The dashboard and login shortcut may request Windows administrator approval.
 - Per-user installation keeps the existing `%APPDATA%\npm\nitrosense.exe` path for compatibility. Close the dashboard before upgrading or uninstalling. Setup stops the power monitor automatically and restarts it after an upgrade if it was running. Removal keeps saved preferences.
 - When available, a summary of the Acer scenarios is imported once into `%LOCALAPPDATA%\NitroSense-CLI\preferences\profiles.json`. Portable users should run `nitrosense profiles` before removing the Acer app. The active scenario is a snapshot. Use `status` for live settings.
 
-## Usage
+## Experimental Nitro V 15 controls
+
+ANV15-41, ANV15-42, ANV15-51 and ANV15-52 with V1.xx or V2.xx BIOS strings are candidates. ANV15-51 requires the Sportage_RTH board. Its V1.60 revision keeps the full profile. A BIOS version alone cannot enable control.
+
+In an administrator terminal run `nitrosense detect --json` for metadata and `nitrosense v15-check --json` for a read-only firmware check. The latter reports the control profile, mode mask, temperatures, RPM and basic options for the current power source.
+
+With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode performance` (AC), `mode balanced`, `mode eco` (battery), `fan auto`, `fan max` or `fan custom`. Every operation repeats the checks. Avoid running multiple controllers concurrently.
+
+When both fans report positive RPM, `basicFans` includes `custom` and the dashboard enables **7** (CPU) and **8** (GPU). Adjust with **←/→** and press **Enter** to apply both. Use `nitrosense fan custom 4000 5000` for 4,000 CPU and 5,000 GPU RPM or `nitrosense fan custom 4000` for both. Targets are approximate, from 1,000 to 8,000 in steps of 1,000. Check `rpm`, `percent` and `withinTolerance` with `--json`. There is no continuous regulation. Run `nitrosense fan auto` to exit manual mode.
+
+Performance starts the monitor to clear managed GPU offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Firmware may retain manual fan percentages after closing the dashboard. Device settings and preference restore require the full profile.
+
+In `v15-check --json`, compare `performanceTarget` (Acer target) with `gpuOffsetMHz` and `gpuMemoryOffsetMHz` (P0 readings). Check the driver and limits if `gpuError` appears. Use Setup to upgrade if an older power monitor is running.
+
+## Full profile usage
 
 ~~~powershell
+nitrosense models
+nitrosense detect
+nitrosense detect --json
 nitrosense tui
 nitrosense status --json
 nitrosense hardware
@@ -39,9 +57,9 @@ In the dashboard, press **Tab** to switch pages, **↑/↓** or **J/K** to selec
 
 For custom fan control, select **7** (CPU) or **8** (GPU), adjust in 1,000 RPM steps with **←/→** and press **Enter** to apply both targets. One command-line value sets both. The 1,000–8,000 RPM targets are approximate. Firmware accepts percentages. The CLI requires two positive RPM readings, uses a 30% floor and makes up to three adjustments. Confirmed percentages stay active even if the error exceeds 250 RPM. There is no continuous regulation.
 
-## Power and performance
+## Full profile power and performance
 
-Use quiet, balanced or performance on AC, and balanced or eco on battery. **Performance sets the P0 graphics offset to +100 MHz** and leaves memory unchanged. Leaving performance restores 0 MHz. Avoid running a second overclock or fan controller concurrently.
+Use quiet, balanced or performance on AC, and balanced or eco on battery. **Performance sets the P0 graphics offset to +100 MHz**. It leaves VRAM untouched on zero-memory profiles or applies +200 MHz according to model and PCI subsystem. Leaving Performance clears managed offsets. Avoid running a second overclock or fan controller concurrently.
 
 Applying a mode, fans or saved preferences starts one background instance of `nitrosense.exe` in the interactive session. It waits for Windows power and resume notifications. It restores separate AC and battery preferences and removes the managed GPU adjustment when unplugged. An incompatible profile falls back to balanced if no alternative is saved. `power status` shows the last event result. Use `power stop` to exit and clear the managed offset. Avoid force-stopping the worker.
 

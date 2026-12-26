@@ -22,16 +22,27 @@ pub trait Acer {
     fn prepare_mode(&mut self, _code: u64) -> AppResult<()> {
         Ok(())
     }
-    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
+    fn gpu_offset(&mut self) -> AppResult<Option<Clocks>> {
         Ok(None)
     }
 }
 
-pub(crate) fn expected_offset(mode: u64) -> i64 {
-    if mode == 4 {
-        100
-    } else {
-        0
+#[derive(Clone, Copy, Debug)]
+pub struct Clocks {
+    pub core: i32,
+    pub memory: Option<i32>,
+    pub target: i32,
+}
+
+impl Clocks {
+    pub fn matches(self, on: bool) -> bool {
+        self.core == if on { 100 } else { 0 }
+            && (self.target == 0 || self.memory == Some(if on { self.target } else { 0 }))
+    }
+    pub fn attach(self, v: &mut Value) {
+        v["gpuOffsetMHz"] = json!(self.core);
+        v["gpuMemoryOffsetMHz"] = json!(self.memory);
+        v["gpuMemoryTargetMHz"] = json!(self.target);
     }
 }
 
@@ -172,7 +183,11 @@ pub fn status(acer: &mut impl Acer) -> AppResult<Value> {
     let fan = Setting::Fan.name(num(&current["mode"])?);
     let mut state = json!({"service":version, "power":supply, "mode":mode, "fan":fan});
     if mode == "performance" {
-        state["gpuOffsetMHz"] = json!(acer.gpu_offset().ok().flatten());
+        if let Ok(Some(clocks)) = acer.gpu_offset() {
+            clocks.attach(&mut state);
+        } else {
+            state["gpuOffsetMHz"] = Value::Null;
+        }
     }
     if let Some(percent) = crate::fan::manual(&current) {
         state["fanPreference"] = json!(crate::fan::saved(percent));
@@ -240,14 +255,12 @@ fn apply_and_verify(
         if !available(power(&acer.get("power")?)?, code) {
             return Err("Performance requires AC power.".into());
         }
-        if offset == expected_offset(code) {
-            same["gpuOffsetMHz"] = json!(offset);
+        if offset.matches(true) {
+            offset.attach(&mut same);
             return Ok(same);
         }
-        if offset != 0 {
-            return Err(format!(
-                "Unexpected P0 offset {offset} MHz. No change made."
-            ));
+        if !offset.matches(false) {
+            return Err(format!("Unexpected P0 offsets {offset:?}. No change made."));
         }
         // A driver reset can leave mode 4 active without its factory offset.
         // Reapply the profile once without adding to an existing offset.
@@ -294,11 +307,12 @@ fn apply_and_verify(
     let mut result = json!({"changed":true,"setting":setting.key(),"previous":setting.name(before),"current":target});
     if check_gpu {
         if let Some(offset) = acer.gpu_offset()? {
-            let expected = expected_offset(code);
-            if offset != expected {
-                return Err(format!("Mode {target} confirmed, but GPU P0 is {offset} MHz (expected {expected} MHz)."));
+            if !offset.matches(performance) {
+                return Err(format!(
+                    "Mode {target} confirmed, but GPU P0 offsets differ: {offset:?}."
+                ));
             }
-            result["gpuOffsetMHz"] = json!(offset);
+            offset.attach(&mut result);
         }
     }
     Ok(result)

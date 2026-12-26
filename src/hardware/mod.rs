@@ -1,5 +1,7 @@
 mod gpu;
+pub mod model;
 mod settings;
+pub mod v15;
 mod wmi;
 
 use crate::control::{self, Acer, AppResult};
@@ -63,30 +65,85 @@ fn behavior_word(mode: u64) -> AppResult<u64> {
     Ok(9 | (code << 16) | (code << 22))
 }
 
+fn fan_limits() -> Value {
+    json!(
+        ["CPU", "GPU"].map(|name| json!({"fan_name":name,"fan_index":0,
+        "fan_custom_min_speed":crate::fan::FLOOR,"fan_custom_max_speed":100}))
+    )
+}
+
+fn fan_data(mode: u64, percent: [u64; 2]) -> AppResult<Value> {
+    if percent.iter().any(|&p| p > 100) {
+        return Err("Invalid fan percentage.".into());
+    }
+    let rows = [0, 1].map(|i| {
+        json!({"fan_name":(["CPU","GPU"][i]),"fan_index":0,
+        "fan_custom_auto":u8::from(mode!=2),"fan_custom_speed":percent[i]})
+    });
+    Ok(json!({"mode":mode,"custom_fan_data":rows}))
+}
+
+fn manual_words(percent: [u64; 2]) -> AppResult<[u64; 2]> {
+    if !percent
+        .iter()
+        .all(|p| (crate::fan::FLOOR..=100).contains(p))
+    {
+        return Err("Invalid manual fan speed.".into());
+    }
+    Ok([1 | (percent[0] << 8), 4 | (percent[1] << 8)])
+}
+
 pub struct Session {
+    model: &'static str,
     wmi: Wmi,
     _lock: crate::power::Lock,
 }
-impl Session {
-    pub fn open() -> AppResult<Self> {
-        if bios("SystemProductName")? != "Nitro ANV15-51" || bios("BIOSVersion")? != "V1.60" {
-            return Err("This build requires a Nitro ANV15-51 with BIOS V1.60.".into());
-        }
-        let lock = crate::power::Lock::hardware()?;
-        Ok(Self {
-            wmi: Wmi::open()?,
-            _lock: lock,
-        })
-    }
+
+impl Wmi {
     fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
         let result = self
-            .wmi
             .invoke("AcerGamingFunction", method, &[("gmInput", arg)])?
             .number("gmOutput")?;
         if result & 255 != 0 {
             return Err(format!("{method} firmware error {}.", result & 255));
         }
         Ok(result >> 8)
+    }
+}
+
+impl Session {
+    pub fn open() -> AppResult<Self> {
+        let profile = model::require_profile()?;
+        Self::connect(profile.model, profile.instance)
+    }
+    fn connect(model: &'static str, instance: &str) -> AppResult<Self> {
+        let lock = crate::power::Lock::hardware()?;
+        Ok(Self {
+            model,
+            wmi: Wmi::open(instance)?,
+            _lock: lock,
+        })
+    }
+    pub fn reset_managed() -> AppResult<()> {
+        // Reset clocks before connecting to WMI. CIM and firmware telemetry
+        // can be temporarily unavailable on resume and during AC loss.
+        let name = model::basic_model()
+            .or_else(|| model::require_profile().ok().map(|p| p.model))
+            .ok_or("Cannot identify the GPU platform during recovery.")?;
+        let lock = crate::power::Lock::hardware()?;
+        if !crate::power::owns_offset() {
+            return Ok(());
+        }
+        let reset = Gpu::open(name).and_then(|gpu| gpu.performance(false));
+        let session = Self {
+            model: name,
+            wmi: Wmi::open(v15::INSTANCE)?,
+            _lock: lock,
+        };
+        session.finish_reset(reset)
+    }
+    fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
+        self.wmi.gaming(method, arg)
     }
     fn set(&self, method: &str, value: u64) -> AppResult<()> {
         if self.gaming(method, Input::Long(value))? != 0 {
@@ -109,16 +166,8 @@ impl Session {
     }
     fn fan(&self) -> AppResult<Value> {
         let mode = decode_behavior(self.gaming("GetGamingFanBehavior", Input::Word(9))?)?;
-        let channel = |name: &str, id| -> AppResult<Value> {
-            let percent = self.gaming("GetGamingFanSpeed", Input::Word(id))?;
-            if percent > 100 {
-                return Err("Invalid fan percentage.".into());
-            }
-            Ok(
-                json!({"fan_name":name,"fan_index":0,"fan_custom_auto":u8::from(mode!=2),"fan_custom_speed":percent}),
-            )
-        };
-        Ok(json!({"mode":mode,"custom_fan_data":[channel("CPU",1)?,channel("GPU",4)?]}))
+        let channel = |id| self.gaming("GetGamingFanSpeed", Input::Word(id));
+        fan_data(mode, [channel(1)?, channel(4)?])
     }
     fn behavior(&self, mode: u64) -> AppResult<()> {
         self.set("SetGamingFanBehavior", behavior_word(mode)?)
@@ -128,10 +177,8 @@ impl Session {
         if mode != 2 {
             return self.behavior(mode);
         }
-        let [cpu, gpu] = crate::fan::manual(value).ok_or("Missing CPU/GPU percentages.")?;
-        if !(30..=100).contains(&cpu) || !(30..=100).contains(&gpu) {
-            return Err("Invalid manual fan speed.".into());
-        }
+        let percent = crate::fan::manual(value).ok_or("Missing CPU/GPU percentages.")?;
+        let words = manual_words(percent)?;
         for id in [0x201, 0x601] {
             if !(1..=20000).contains(&self.sensor(id)?) {
                 return Err("Both fans must report positive RPM.".into());
@@ -139,9 +186,10 @@ impl Session {
         }
         let write = || -> AppResult<()> {
             self.behavior(2)?;
-            self.set("SetGamingFanSpeed", 1 | (cpu << 8))?;
-            self.set("SetGamingFanSpeed", 4 | (gpu << 8))?;
-            if crate::fan::manual(&self.fan()?) != Some([cpu, gpu]) {
+            for word in words {
+                self.set("SetGamingFanSpeed", word)?;
+            }
+            if crate::fan::manual(&self.fan()?) != Some(percent) {
                 return Err("Manual speed readback failed.".into());
             }
             Ok(())
@@ -164,19 +212,20 @@ impl Session {
         let before = self.mode()?;
         let owned = crate::power::owns_offset();
         let gpu = if before == 4 || target == 4 || owned {
-            Some(Gpu::open()?)
+            Some(Gpu::open(self.model)?)
         } else {
             None
         };
         if let Some(gpu) = &gpu {
-            match gpu.mhz()? {
-                0 => (),
-                100 if before == 4 || owned => {
-                    if target != 4 {
-                        gpu.performance(false)?
-                    }
+            if target == 4 {
+                gpu.preflight()?;
+                if !owned && !gpu.sample()?.matches(false) {
+                    return Err("Existing GPU offsets are not owned by this monitor.".into());
                 }
-                _ => return Err("Existing GPU offset does not match this profile.".into()),
+            } else if owned {
+                gpu.performance(false)?;
+            } else if !gpu.sample()?.matches(false) {
+                return Err("Exit the external overclock before switching modes.".into());
             }
         }
         if target != 4 && owned {
@@ -194,15 +243,15 @@ impl Session {
                 return Err("Mode or power source changed.".into());
             }
             if target == 4 {
-                if !crate::power::running() {
+                if !crate::power::supports_v15() {
                     return Err("Power monitor stopped.".into());
                 }
                 crate::power::mark_offset(true)?;
-                gpu.as_ref()
-                    .ok_or("Missing NVIDIA device.")?
-                    .performance(true)?;
-                if supply()? != "ac" {
-                    return Err("Power changed during GPU adjustment.".into());
+                let device = gpu.as_ref().ok_or("Missing NVIDIA device.")?;
+                device.performance(true)?;
+                if supply()? != "ac" || !crate::power::supports_v15() {
+                    device.performance(false)?;
+                    return Err("Power or monitor changed during GPU adjustment.".into());
                 }
             }
             Ok(())
@@ -221,10 +270,13 @@ impl Session {
     }
     pub fn leave_performance(&self) -> AppResult<()> {
         let reset = if crate::power::owns_offset() {
-            Gpu::open().and_then(|gpu| gpu.performance(false))
+            Gpu::open(self.model).and_then(|gpu| gpu.performance(false))
         } else {
             Ok(())
         };
+        self.finish_reset(reset)
+    }
+    fn finish_reset(&self, reset: AppResult<()>) -> AppResult<()> {
         if self.mode()? == 4 {
             self.set_mode(1)?;
         }
@@ -248,35 +300,61 @@ impl Acer for Session {
         if !control::available(supply()?, code) {
             return Err("Mode unavailable on this power source.".into());
         }
-        crate::power::ensure()?;
-        if code == 4 && self.mode()? == 4 && Gpu::open()?.mhz()? == 100 {
-            crate::power::mark_offset(true)?;
-        } else if code != 4 && crate::power::owns_offset() && self.mode()? == code {
+        if code == 4 {
+            let gpu = Gpu::open(self.model)?;
+            gpu.preflight()?;
+            crate::power::ensure()?;
+            if !crate::power::supports_v15() {
+                return Err("Stop the older power monitor before applying Performance.".into());
+            }
+            if !crate::power::owns_offset() && !gpu.sample()?.matches(false) {
+                return Err("Existing GPU offsets are not owned by this monitor.".into());
+            }
+        } else if model::basic_model().is_none() {
+            crate::power::ensure()?;
+        }
+        if code != 4 && crate::power::owns_offset() && self.mode()? == code {
             self.leave_performance()?;
         }
         Ok(())
     }
-    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
-        Gpu::open()?.mhz().map(Some)
+    fn gpu_offset(&mut self) -> AppResult<Option<control::Clocks>> {
+        Gpu::open(self.model)?.sample().map(Some)
     }
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
-        Ok(match op{
-            "temperatures"=>self.temperatures(),
-            "version"=>json!("WMI/ACPI"),
-            "power"=>json!(u8::from(supply()?=="ac")),
-            "mode"=>json!(self.mode()?),
-            "modes"=>{
-                let mask=self.misc(10)?;
-                json!(control::MODES.iter().filter_map(|&(n,_)|(mask&(1<<n)!=0).then_some(n)).collect::<Vec<_>>())
+        Ok(match op {
+            "temperatures" => self.temperatures(),
+            "version" => json!("WMI/ACPI"),
+            "power" => json!(u8::from(supply()? == "ac")),
+            "mode" => json!(self.mode()?),
+            "modes" => {
+                let mask = self.misc(10)?;
+                json!(control::MODES
+                    .iter()
+                    .filter_map(|&(n, _)| (mask & (1 << n) != 0).then_some(n))
+                    .collect::<Vec<_>>())
             }
-            "set-mode"=>{self.write_mode(value.as_u64().ok_or("Missing mode.")?)?;json!(true)}
-            "fan"=>self.fan()?,
-            "fans"=>json!(["CPU","GPU"].map(|name|json!({"fan_name":name,"fan_index":0,"fan_custom_min_speed":30,"fan_custom_max_speed":100}))),
-            "set-fan"=>{self.write_fan(&value)?;json!(true)}
-            "rpm"=>json!({"cpu":self.sensor(0x201).ok(),"gpu":self.sensor(0x601).ok()}),
-            "backlight"=>json!(self.timeout()?),
-            "set-backlight"=>{self.write_timeout(match value.as_u64(){Some(1)=>true,Some(0)=>false,_=>return Err("Invalid keyboard switch.".into())})?;json!(true)}
-            _=>return Err(format!("Unknown hardware operation {op}.")),
+            "set-mode" => {
+                self.write_mode(value.as_u64().ok_or("Missing mode.")?)?;
+                json!(true)
+            }
+            "fan" => self.fan()?,
+            "fans" => fan_limits(),
+            "set-fan" => {
+                self.write_fan(&value)?;
+                json!(true)
+            }
+            "rpm" => json!({"cpu":self.sensor(0x201).ok(),"gpu":self.sensor(0x601).ok()}),
+            "backlight" => json!(self.timeout()?),
+            "set-backlight" => {
+                self.write_timeout(match value.as_u64() {
+                    Some(1) => true,
+                    Some(0) => false,
+                    _ => return Err("Invalid keyboard switch.".into()),
+                })?;
+                json!(true)
+            }
+            _ => return Err(format!("Unknown hardware operation {op}.")),
         })
     }
 }

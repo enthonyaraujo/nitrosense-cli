@@ -99,7 +99,8 @@ try {
         if ($active.Count) {
             if (!$Remove) {
                 $before = Invoke-Checked $exe @('status','--json') | ConvertFrom-Json
-                $restoreGpu = $before.mode -eq 'performance' -and $before.power -eq 'ac' -and $before.gpuOffsetMHz -eq 100
+                $restoreGpu = $before.mode -eq 'performance' -and $before.power -eq 'ac' -and $before.gpuOffsetMHz -eq 100 -and
+                    (!$before.gpuMemoryTargetMHz -or $before.gpuMemoryOffsetMHz -eq $before.gpuMemoryTargetMHz)
             }
             Write-Host (Get-SetupText 'Stopping power monitor...' 'Parando o monitor de energia...')
             Invoke-Checked $exe @('power','stop') | Out-Null
@@ -156,7 +157,13 @@ try {
     }
     # Preserve the previous login choice when upgrading the managed executable.
     $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
-    if ($KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
+    $access = (Invoke-Checked $exe @('detect','--json') | ConvertFrom-Json).access
+    $control = $access -eq 'profile'
+    if (!$control) {
+        Write-Host (Get-SetupText 'Login restore requires a verified profile. Run nitrosense detect.' 'Restauração no login requer perfil validado. Execute nitrosense detect.')
+        if ($access -ne 'v15-basic') { $restartMonitor = $false }
+    }
+    if ($control -and $KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($login)
         if ($link.TargetPath -eq $exe -and $link.Arguments -eq 'persist apply') {
             Invoke-Checked $exe @('persist','enable') | Out-Null
@@ -167,7 +174,7 @@ try {
         & $exe profiles --json | Out-Null
         if ($LASTEXITCODE) { Write-Warning 'Could not import Acer scenarios. Run nitrosense profiles to retry.' }
     }
-    if (!$KeepStartup) {
+    if ($control -and !$KeepStartup) {
         Invoke-Checked $exe @('persist','enable') | Out-Null
     }
     if ($Packaged) {
@@ -183,7 +190,8 @@ try {
         Invoke-Checked $exe @('power','start') | Out-Null
         if ($restoreGpu) {
             $current = Invoke-Checked $exe @('status','--json') | ConvertFrom-Json
-            if ($current.mode -eq 'performance' -and $current.power -eq 'ac') {
+            # Stopping a monitor with managed offsets also selects balanced.
+            if ($current.mode -eq 'balanced' -and $current.power -eq 'ac') {
                 Invoke-Checked $exe @('mode','performance','--wmi') | Out-Null
             }
         }

@@ -2,19 +2,37 @@
 
 [English](README.md) · **Português do Brasil**
 
-Controle o Acer Nitro ANV15-51 pelo terminal. A versão 0.3.0 usa Rust e as interfaces WMI/ACPI do Windows. O controle de hardware funciona sem Node.js, SDK, aplicativo ou serviços do NitroSense. O PowerShell do Windows é usado na instalação, nos atalhos e nas tarefas de inicialização.
+A versão 0.4.0 identifica notebooks Acer Nitro pelo terminal e aplica controles por perfil de hardware validado. Usa Rust e WMI/ACPI sem Node.js, SDK, aplicativo ou serviços do NitroSense. O Windows PowerShell atende ao inventário, à instalação, aos atalhos e às tarefas de inicialização.
 
 ## Compatibilidade e instalação
 
-- Windows x64, **Nitro ANV15-51 com BIOS V1.60**. O programa recusa outras combinações de modelo e BIOS.
-- O modo desempenho exige o driver NVIDIA com NVML e a RTX 3050 Laptop 6 GB verificada (PCI 25AC, subsistema 171E1025).
+- Windows x64. O catálogo documenta 60 nomes encontrados nos pacotes Acer. O perfil completo foi validado no **Nitro ANV15-51, placa Sportage_RTH, BIOS V1.60**. Há também um perfil básico experimental para a família V 15. Os demais modelos têm apenas diagnóstico.
+- Execute `nitrosense detect --json` para conferir identidade, IDs PCI, instâncias e assinaturas WMI. Em `interfaceEvidence`, `match` indica que os métodos esperados foram encontrados. Isso não comprova os códigos de firmware. Se `issues` indicar acesso limitado, repita em terminal elevado. Veja a [investigação dos modelos](docs/compatibilidade-nitrosense.md).
+- Desempenho exige tomada, driver NVIDIA com NVML e uma das 12 combinações PCI documentadas. A RTX 3050 Laptop 6 GB (25AC/171E1025) foi testada fisicamente. As demais combinações são experimentais.
 - Execute `dist\NitroSense-CLI-Setup.exe` ou use `dist\nitrosense.exe` diretamente. Para os comandos de hardware, abra um terminal como administrador. O painel e o atalho de login podem solicitar autorização pelo Windows.
 - A instalação por usuário mantém o caminho `%APPDATA%\npm\nitrosense.exe` para compatibilidade. Feche o painel antes de atualizar ou remover. O instalador para o monitor de energia automaticamente e o reinicia após a atualização se ele estava ativo. A remoção preserva as preferências.
 - A importação inicial copia o resumo dos cenários oficiais para `%LOCALAPPDATA%\NitroSense-CLI\preferences\profiles.json`, se disponível. Execute `nitrosense profiles` antes de remover o aplicativo da Acer se estiver usando o executável portátil. O comando exibe o cenário ativo no arquivo importado. Para consultar o estado real, use `status`.
 
-## Uso
+## Controles básicos experimentais do Nitro V 15
+
+ANV15-41, ANV15-42, ANV15-51 e ANV15-52 com BIOS no formato V1.xx ou V2.xx são candidatos. No ANV15-51 a placa deve ser Sportage_RTH. A versão V1.60 desse modelo continua usando o perfil completo. A revisão da BIOS por si só não habilita controles.
+
+Em um terminal de administrador, use `nitrosense detect --json` para inspecionar a identificação e `nitrosense v15-check --json` para testar as leituras sem alterar o firmware. O segundo comando informa o perfil, a máscara, temperaturas, RPM e opções básicas para a alimentação atual. Confira [os critérios e os testes](docs/compatibilidade-nitrosense.md#controles-experimentais-do-nitro-v-15).
+
+Com `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` ou `mode performance` (tomada), `mode balanced`, `mode eco` (bateria), `fan auto`, `fan max` ou `fan custom`. Cada operação repete as verificações. Evite controladores simultâneos.
+
+Quando as duas ventoinhas indicam RPM positivo, `basicFans` inclui `custom` e o painel habilita **7** (CPU) e **8** (GPU). Ajuste com **←/→** e aplique ambas com **Enter**. Use `nitrosense fan custom 4000 5000` para pedir 4.000 RPM na CPU e 5.000 na GPU ou `nitrosense fan custom 4000` para ambas. As metas são aproximadas, de 1.000 a 8.000 em passos de 1.000. Confira `rpm`, `percent` e `withinTolerance` na resposta com `--json`. Não há regulação contínua. Volte ao automático com `nitrosense fan auto`.
+
+Desempenho inicia o monitor para retirar os ajustes de GPU gerenciados ao desconectar a fonte, retomar da suspensão ou executar `power stop`. O perfil básico não salva preferências nem reaplica os ajustes ao reconectar. O firmware pode manter os percentuais manuais após o fechamento do painel. Ajustes de dispositivo e restauração de preferências exigem o perfil completo.
+
+Em `v15-check --json`, compare `performanceTarget` (meta da Acer) com `gpuOffsetMHz` e `gpuMemoryOffsetMHz` (leituras P0). Se aparecer `gpuError`, confira o driver e os limites antes de usar Desempenho. Atualize pelo instalador se ainda estiver usando o monitor de uma versão anterior.
+
+## Uso com perfil completo
 
 ~~~powershell
+nitrosense models
+nitrosense detect
+nitrosense detect --json
 nitrosense tui
 nitrosense status --json
 nitrosense hardware
@@ -39,9 +57,9 @@ No painel, **Tab** troca de página, **↑/↓** ou **J/K** selecionam e **Enter
 
 Para rotação personalizada, escolha **7** (CPU) ou **8** (GPU) e use **←/→** em passos de 1.000 RPM. **Enter** aplica as duas metas. Pela linha de comando, um valor controla ambas as ventoinhas. As metas entre 1.000 e 8.000 RPM são aproximadas. O firmware recebe percentuais, com piso de 30% no CLI. O ajuste exige duas rotações positivas e usa até três tentativas. Se o erro ultrapassar 250 RPM, os percentuais confirmados continuam ativos. Não há regulação contínua.
 
-## Alimentação e desempenho
+## Alimentação e desempenho no perfil completo
 
-Na tomada, escolha silencioso, equilibrado ou desempenho. Na bateria, escolha equilibrado ou Eco. **Desempenho aplica +100 MHz no núcleo gráfico P0** e mantém a memória inalterada. A saída do perfil restaura 0 MHz. Evite usar outro controlador de overclock ou de ventoinhas em paralelo.
+Na tomada, escolha silencioso, equilibrado ou desempenho. Na bateria, escolha equilibrado ou Eco. **Desempenho aplica +100 MHz no núcleo gráfico P0**. A VRAM fica sem escrita nos perfis de 0 MHz ou recebe +200 MHz conforme o modelo e o subsistema PCI. A saída do perfil restaura os ajustes gerenciados a zero. Evite usar outro controlador de overclock ou de ventoinhas em paralelo.
 
 Ao aplicar modos, ventoinhas ou preferências salvas, o CLI inicia uma instância de `nitrosense.exe` em segundo plano na sessão do usuário. Ela aguarda eventos de energia e retomada do Windows. O monitor restaura preferências separadas por alimentação e remove o ajuste da GPU ao sair da tomada. Se o perfil ativo for incompatível e não houver outro salvo, usa o equilibrado. O comando `power status` mostra o último resultado. `power stop` encerra o monitor e desfaz o ajuste de GPU gerenciado pelo CLI. Não finalize o processo à força.
 
