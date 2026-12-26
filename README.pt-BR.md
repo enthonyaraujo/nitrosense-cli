@@ -23,7 +23,11 @@ Com `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` ou `mode performa
 
 Quando as duas ventoinhas indicam RPM positivo, `basicFans` inclui `custom` e o painel habilita **7** (CPU) e **8** (GPU). Ajuste com **←/→** e aplique ambas com **Enter**. Use `nitrosense fan custom 4000 5000` para pedir 4.000 RPM na CPU e 5.000 na GPU ou `nitrosense fan custom 4000` para ambas. As metas são aproximadas, de 1.000 a 8.000 em passos de 1.000. Confira `rpm`, `percent` e `withinTolerance` na resposta com `--json`. Não há regulação contínua. Volte ao automático com `nitrosense fan auto`.
 
-Desempenho inicia o monitor para retirar os ajustes de GPU gerenciados ao desconectar a fonte, retomar da suspensão ou executar `power stop`. O perfil básico não salva preferências nem reaplica os ajustes ao reconectar. O firmware pode manter os percentuais manuais após o fechamento do painel. Ajustes de dispositivo e restauração de preferências exigem o perfil completo.
+Desempenho inicia o monitor para retirar os ajustes de GPU gerenciados ao desconectar a fonte, retomar da suspensão ou executar `power stop`. O perfil básico não salva preferências nem reaplica os ajustes ao reconectar. O firmware pode manter os percentuais manuais após o fechamento do painel. A restauração no login exige o perfil completo.
+
+Pressione **Tab** no painel ou execute `nitrosense settings --json` para consultar cada ajuste. Use `battery-limit` para limitar a carga a 80%, `backlight-timeout` para apagar a iluminação após 30 segundos e `usb-charging` para alimentar a porta USB com o notebook desligado. Acrescente `on` ou `off` para alterar um ajuste. Por exemplo, `nitrosense battery-limit on`.
+
+Cada opção depende das interfaces e leituras do firmware. O temporizador exige um teclado reconhecido de uma zona. O CLI preserva o brilho e o percentual de corte USB. Em `v15-check --json`, consulte `deviceSettings`. Um ajuste com `error` está indisponível e `writable: false` indica somente leitura. As outras opções continuam independentes. As demais variantes ainda precisam de validação física.
 
 Em `v15-check --json`, compare `performanceTarget` (meta da Acer) com `gpuOffsetMHz` e `gpuMemoryOffsetMHz` (leituras P0). Se aparecer `gpuError`, confira o driver e os limites antes de usar Desempenho. Atualize pelo instalador se ainda estiver usando o monitor de uma versão anterior.
 

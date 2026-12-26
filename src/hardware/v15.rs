@@ -162,7 +162,7 @@ fn apply(
     )
 }
 
-fn with_device(
+pub(crate) fn with_checked_session(
     op: impl FnOnce(&mut super::Session, &Value) -> AppResult<Value>,
 ) -> AppResult<Value> {
     let report = model::detect()?;
@@ -181,13 +181,29 @@ fn with_device(
         return Err("V15 identity changed.".into());
     }
     let mut session = super::Session::connect(name, INSTANCE)?;
-    let mut result = op(&mut session, &report)?;
-    result["model"] = report["systemProductName"].clone();
-    result["bios"] = report["bios"].clone();
-    Ok(result)
+    op(&mut session, &report)
+}
+
+fn with_device(
+    op: impl FnOnce(&mut super::Session, &Value) -> AppResult<Value>,
+) -> AppResult<Value> {
+    with_checked_session(|session, report| {
+        let mut result = op(session, report)?;
+        result["model"] = report["systemProductName"].clone();
+        result["bios"] = report["bios"].clone();
+        Ok(result)
+    })
 }
 
 pub fn check() -> AppResult<Value> {
+    probe(false)
+}
+
+pub fn diagnostics() -> AppResult<Value> {
+    probe(true)
+}
+
+fn probe(include_settings: bool) -> AppResult<Value> {
     with_device(|session, report| {
         let state = State::read(&session.wmi)?;
         let mut result = state.status();
@@ -203,6 +219,9 @@ pub fn check() -> AppResult<Value> {
             result["gpuError"] = json!(e);
         }
         result["controlProfile"] = report["access"].clone();
+        if include_settings {
+            result["deviceSettings"] = crate::device::read_all(session, Some(report));
+        }
         result["basicModes"] = json!(control::MODES
             .iter()
             .filter_map(|&(code, name)| {

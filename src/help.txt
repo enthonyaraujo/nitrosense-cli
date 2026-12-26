@@ -51,7 +51,8 @@ Use an administrator terminal for hardware commands. See detect --json.
 ANV15-41/42/51/52 candidates must pass identity and live firmware checks.
 V15 basic: quiet/balanced/performance/eco and fan auto/max/custom.
 Manual tuning requires two positive RPM readings. Use fan auto to exit.
-Device settings and login restore require a full profile.
+V15 checks device settings separately. Use settings or Tab in the dashboard.
+The timeout requires a matching single-zone keyboard. Login restore requires a full profile.
 Performance requires AC, a matching PCI profile, NVML and the power monitor.
 P0 graphics +100 MHz, memory +0 or +200 MHz per Acer profile.
 Use v15-check to compare targets with readings. Balanced clears managed offsets.
