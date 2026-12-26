@@ -121,14 +121,15 @@ fn render(action: &Action, v: &Value) -> String {
     match action {
         Action::Detect => model::describe(v, persist::portuguese()),
         Action::V15Check => format!(
-            "{}  |  BIOS {}  |  V15 firmware check (read only)\n{}\nCPU {}  |  GPU {}\nAcer target on AC: GPU +{} MHz, VRAM +{} MHz{}",
+            "{}  |  BIOS {}  |  V15 firmware check (read only)\n{}\nCPU {}  |  GPU {}\nAcer target on AC: GPU +{} MHz, VRAM +{} MHz{}\n{}",
             label(v, "model"),
             label(v, "bios"),
             render(&Action::Status, v),
             speed(&v["rpm"], "cpu"),
             speed(&v["rpm"], "gpu"),
             v["performanceTarget"]["coreMHz"],v["performanceTarget"]["memoryMHz"],
-            v["gpuError"].as_str().map(|e|format!("\nGPU check: {e}")).unwrap_or_default()
+            v["gpuError"].as_str().map(|e|format!("\nGPU check: {e}")).unwrap_or_default(),
+            render(&Action::Settings, &v["deviceSettings"])
         ),
         Action::Models => model::list_text(v),
         Action::Help => HELP.trim_end().into(),
@@ -223,7 +224,7 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
     let result = match &action {
         Action::Detect => model::detect()?,
         Action::V15Check => {
-            let mut probe = v15::check()?;
+            let mut probe = v15::diagnostics()?;
             probe["access"] = json!("read-only");
             probe
         }
