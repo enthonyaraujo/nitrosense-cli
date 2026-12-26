@@ -158,10 +158,10 @@ try {
     # Preserve the previous login choice when upgrading the managed executable.
     $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
     $access = (Invoke-Checked $exe @('detect','--json') | ConvertFrom-Json).access
-    $control = $access -eq 'profile'
+    $control = $access -in 'profile','v15-basic'
     if (!$control) {
-        Write-Host (Get-SetupText 'Login restore requires a verified profile. Run nitrosense detect.' 'Restauração no login requer perfil validado. Execute nitrosense detect.')
-        if ($access -ne 'v15-basic') { $restartMonitor = $false }
+        Write-Host (Get-SetupText 'Login restore requires a compatible profile. Run nitrosense detect.' 'Restauração no login requer perfil compatível. Execute nitrosense detect.')
+        $restartMonitor = $false
     }
     if ($control -and $KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
         $link = (New-Object -ComObject WScript.Shell).CreateShortcut($login)
