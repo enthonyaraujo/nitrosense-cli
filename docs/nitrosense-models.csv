@@ -1,0 +1,61 @@
+"model","v3_plug","v3_type","v3_hw_ini","v3_oc_ini","v5_list","v5_gpu_entries","v5_gpu_keys"
+"N9500-A","True","1","True","False","False","0",
+"Nitro AN14-41","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro AN16-41","False",,,,"True","4","Quiet Default Extreme Turbo"
+"Nitro AN16-42","False",,,,"True","4","Quiet Balanced Performance Turbo"
+"Nitro AN16-43","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro AN16-51","False",,,,"True","4","Quiet Default Extreme Turbo"
+"Nitro AN16-61","False",,,,"True","0",
+"Nitro AN16-71","False",,,,"False","3","Quiet Default Extreme Turbo"
+"Nitro AN16-72","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro AN16-73","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro AN16S-61","False",,,,"True","0",
+"Nitro AN17-41","False",,,,"True","4","Quiet Default Extreme Turbo"
+"Nitro AN17-42","False",,,,"True","4","Quiet Balanced Performance Turbo"
+"Nitro AN17-51","False",,,,"True","4","Quiet Default Extreme Turbo"
+"Nitro AN17-71","False",,,,"True","3","Quiet Default Extreme Turbo"
+"Nitro AN17-72","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro AN18-61","False",,,,"True","0",
+"Nitro AN515-42","True","0","False","False","False","0",
+"Nitro AN515-43","True","1","True","False","False","0",
+"Nitro AN515-44","True","1","True","False","False","0",
+"Nitro AN515-45","True","1","True","False","False","0",
+"Nitro AN515-46","True","2","True","True","False","0",
+"Nitro AN515-47","True","2","True","True","False","0",
+"Nitro AN515-51s","True","1","True","False","False","0",
+"Nitro AN515-52","True","0","False","False","False","0",
+"Nitro AN515-53","True","0","False","False","False","0",
+"Nitro AN515-54","True","1","True","False","False","0",
+"Nitro AN515-55","True","1","True","False","False","0",
+"Nitro AN515-56","True","1","True","False","False","0",
+"Nitro AN515-57","True","1","True","False","False","0",
+"Nitro AN515-58","True","2","True","True","False","10","Quiet Default Performance"
+"Nitro AN517-41","True","1","True","False","False","0",
+"Nitro AN517-42","True","2","True","True","False","0",
+"Nitro AN517-43","True","2","True","True","False","0",
+"Nitro AN517-51","True","1","True","False","False","0",
+"Nitro AN517-52","True","1","True","False","False","0",
+"Nitro AN517-53","True","1","True","False","False","0",
+"Nitro AN517-54","True","1","True","False","False","0",
+"Nitro AN517-55","True","2","True","True","False","9","Quiet Default Performance"
+"Nitro AN715-41","True","1","True","False","False","0",
+"Nitro AN715-51","True","1","True","False","False","0",
+"Nitro AN715-52","True","1","True","False","False","0",
+"Nitro ANV14-61","False",,,,"True","3","Quiet Balanced Performance Turbo"
+"Nitro ANV14-62","False",,,,"True","0",
+"Nitro ANV15-41","False",,,,"True","4","Quiet Balanced Performance"
+"Nitro ANV15-42","False",,,,"True","2","Quiet Balanced Performance"
+"Nitro ANV15-51","False",,,,"True","3","Quiet Default Extreme"
+"Nitro ANV15-52","False",,,,"True","3","Quiet Default Extreme"
+"Nitro ANV16-41","False",,,,"True","4","Quiet Balanced Performance Turbo"
+"Nitro ANV16-42","False",,,,"True","2","Quiet Balanced Performance Turbo"
+"Nitro ANV16-61","False",,,,"True","2","Quiet Balanced Performance Turbo"
+"Nitro ANV16-71","False",,,,"True","4","Quiet Balanced Performance Turbo"
+"Nitro ANV16-72","False",,,,"True","0",
+"Nitro ANV16S-41","False",,,,"True","0",
+"Nitro ANV16S-61","False",,,,"True","0",
+"Nitro ANV16S-71","False",,,,"True","0",
+"Nitro ANV17-41","False",,,,"True","2","Quiet Balanced Performance Turbo"
+"Nitro ANV17-61","False",,,,"True","2","Quiet Balanced Performance Turbo"
+"Nitro ANX","True","2","True","True","False","0",
+"T9300","True","1","True","False","False","0",
