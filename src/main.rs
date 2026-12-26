@@ -1,6 +1,7 @@
 mod control;
 mod device;
 mod fan;
+mod hardware;
 mod persist;
 mod service;
 #[cfg(test)]

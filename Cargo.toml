@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 crossterm = "0.28.1"
 serde_json = "1.0"
+winapi = { version = "0.3.9", features = ["wbemcli", "combaseapi", "oleauto", "winbase", "winreg", "libloaderapi", "synchapi", "errhandlingapi", "handleapi", "processthreadsapi", "shellapi"] }
 
 [profile.release]
 opt-level = "s"

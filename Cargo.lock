@@ -106,6 +106,7 @@ version = "0.2.0"
 dependencies = [
  "crossterm",
  "serde_json",
+ "winapi",
 ]
 
 [[package]]
