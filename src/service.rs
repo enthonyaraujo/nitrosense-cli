@@ -91,6 +91,9 @@ impl Session {
 
 impl Acer for Session {
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
+        if matches!(op,"fan"|"fans"|"set-fan"|"rpm"|"power"|"temperatures") {
+            return crate::hardware::Session::open()?.call(op,value);
+        }
         let stdin = self.child.stdin.as_mut().ok_or("SDK bridge is closed.")?;
         writeln!(stdin, "{}", json!({"op":op,"value":value})).map_err(|e| e.to_string())?;
         let mut line = String::new();
@@ -128,37 +131,6 @@ impl Drop for Session {
     }
 }
 
-const READ_WMI: &str = r#"
-$ErrorActionPreference = 'Stop'
-$device = Get-WmiObject -Namespace root\WMI -Class AcerGamingFunction | Select-Object -First 1
-$result = $device.GetGamingMiscSetting(11)
-$fields = @($result.PSBase.Properties | Where-Object { $_.Name -ne 'ReturnValue' })
-if ($fields.Count -ne 1 -or $null -eq $fields[0].Value) { throw 'WMI output' }
-if ($null -ne $result.ReturnValue -and $result.ReturnValue -ne 0) { throw 'WMI error' }
-[uint64]$fields[0].Value
-"#;
-
 pub fn hardware() -> AppResult<Value> {
-    let mut child = command(POWERSHELL)
-        .args(["-NoProfile", "-NonInteractive", "-Command", READ_WMI])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(6);
-    while child.try_wait().map_err(|e| e.to_string())?.is_none() {
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("WMI timed out.".into());
-        }
-        thread::sleep(Duration::from_millis(30));
-    }
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err("WMI unavailable or access denied. Try 'nitrosense status'.".into());
-    }
-    let raw = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u64>()
-        .map_err(|_| "Invalid WMI response.")?;
-    crate::control::decode_wmi(raw)
+    crate::control::decode_wmi(crate::hardware::Session::open()?.mode()? << 8)
 }
