@@ -16,6 +16,23 @@ pub trait Acer {
     fn get(&mut self, op: &str) -> AppResult<Value> {
         self.call(op, Value::Null)
     }
+    fn cancel_performance(&mut self) -> AppResult<()> {
+        Ok(())
+    }
+    fn prepare_mode(&mut self, _code: u64) -> AppResult<()> {
+        Ok(())
+    }
+    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
+        Ok(None)
+    }
+}
+
+pub(crate) fn expected_offset(mode: u64) -> i64 {
+    if mode == 4 {
+        100
+    } else {
+        0
+    }
 }
 
 fn num(value: &Value) -> AppResult<u64> {
@@ -46,7 +63,7 @@ impl Setting {
         }
     }
 
-    fn name(self, code: u64) -> &'static str {
+    pub(crate) fn name(self, code: u64) -> &'static str {
         if self == Self::Fan && code == 2 {
             return "custom";
         }
@@ -154,8 +171,16 @@ pub fn status(acer: &mut impl Acer) -> AppResult<Value> {
     let current = acer.get("fan")?;
     let fan = Setting::Fan.name(num(&current["mode"])?);
     let mut state = json!({"service":version, "power":supply, "mode":mode, "fan":fan});
+    if mode == "performance" {
+        state["gpuOffsetMHz"] = json!(acer.gpu_offset().ok().flatten());
+    }
     if let Some(percent) = crate::fan::manual(&current) {
         state["fanPreference"] = json!(crate::fan::saved(percent));
+    }
+    if let Ok(t) = acer.get("temperatures") {
+        if t.is_object() {
+            state["temperaturesC"] = t;
+        }
     }
     Ok(state)
 }
@@ -176,13 +201,56 @@ pub fn change(
     target: &str,
     wait: impl Fn(Duration),
 ) -> AppResult<Value> {
+    let mut applied = false;
+    let result = apply_and_verify(acer, setting, target, wait, &mut applied);
+    if applied && result.is_err() && setting == Setting::Mode && target == "performance" {
+        if let Err(e) = acer.cancel_performance() {
+            return Err(format!(
+                "Performance verification failed. Recovery failed: {e}"
+            ));
+        }
+    }
+    result
+}
+
+fn apply_and_verify(
+    acer: &mut impl Acer,
+    setting: Setting,
+    target: &str,
+    wait: impl Fn(Duration),
+    applied: &mut bool,
+) -> AppResult<Value> {
     let code = setting.code(target)?;
     let current = acer.get(setting.key())?;
     let before = setting.read(&current)?;
+    if setting == Setting::Mode {
+        acer.prepare_mode(code)?;
+    }
+    let performance = setting == Setting::Mode && code == 4;
+    let check_gpu = performance || (setting == Setting::Mode && before == 4);
     if before == code {
-        return Ok(
-            json!({"changed":false,"setting":setting.key(),"previous":target,"current":target}),
-        );
+        let mut same =
+            json!({"changed":false,"setting":setting.key(),"previous":target,"current":target});
+        if !performance {
+            return Ok(same);
+        }
+        let Some(offset) = acer.gpu_offset()? else {
+            return Ok(same);
+        };
+        if !available(power(&acer.get("power")?)?, code) {
+            return Err("Performance requires AC power.".into());
+        }
+        if offset == expected_offset(code) {
+            same["gpuOffsetMHz"] = json!(offset);
+            return Ok(same);
+        }
+        if offset != 0 {
+            return Err(format!(
+                "Unexpected P0 offset {offset} MHz. No change made."
+            ));
+        }
+        // A driver reset can leave mode 4 active without its factory offset.
+        // Reapply the profile once without adding to an existing offset.
     }
     match setting {
         Setting::Mode => {
@@ -196,6 +264,7 @@ pub fn change(
                 return Err(format!("Cannot use {target} with power source '{supply}'."));
             }
             acer.call("set-mode", json!(code))?;
+            *applied = true;
         }
         Setting::Fan => {
             if !acer.get("fans")?.as_array().is_some_and(|v| !v.is_empty())
@@ -211,6 +280,9 @@ pub fn change(
     }
     for ms in [500, 2500] {
         wait(Duration::from_millis(ms));
+        if performance && power(&acer.get("power")?)? != "ac" {
+            return Err("AC disconnected during performance change.".into());
+        }
         let actual = setting.read(&acer.get(setting.key())?)?;
         if actual != code {
             return Err(format!(
@@ -219,7 +291,15 @@ pub fn change(
             ));
         }
     }
-    Ok(
-        json!({"changed":true,"setting":setting.key(),"previous":setting.name(before),"current":target}),
-    )
+    let mut result = json!({"changed":true,"setting":setting.key(),"previous":setting.name(before),"current":target});
+    if check_gpu {
+        if let Some(offset) = acer.gpu_offset()? {
+            let expected = expected_offset(code);
+            if offset != expected {
+                return Err(format!("Mode {target} confirmed, but GPU P0 is {offset} MHz (expected {expected} MHz)."));
+            }
+            result["gpuOffsetMHz"] = json!(offset);
+        }
+    }
+    Ok(result)
 }

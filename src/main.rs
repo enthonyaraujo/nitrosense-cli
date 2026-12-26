@@ -3,6 +3,7 @@ mod device;
 mod fan;
 mod hardware;
 mod persist;
+mod power;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,8 @@ const HELP: &str = include_str!("help.txt");
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    DirectMode(String),
+    Power(String),
     Custom([u64; 2]),
     Settings,
     Device(String, String),
@@ -55,9 +58,17 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["persist", op] if matches!(*op, "enable" | "disable" | "apply" | "save") => {
             Ok(Action::Persist(op.to_string()))
         }
+        ["power"] => Ok(Action::Power("status".into())),
+        ["power", op] if matches!(*op, "start" | "status" | "stop") => {
+            Ok(Action::Power(op.to_string()))
+        }
         ["startup"] | ["startup", "status"] => Ok(Action::Startup("status".into())),
         ["startup", op] if matches!(*op, "disable" | "restore") => {
             Ok(Action::Startup(op.to_string()))
+        }
+        ["mode", target, "--wmi"] => {
+            Setting::Mode.code(target)?;
+            Ok(Action::DirectMode(target.to_string()))
         }
         [key @ ("mode" | "fan"), target] => {
             let setting = if *key == "mode" {
@@ -82,18 +93,26 @@ fn speed(value: &Value, key: &str) -> String {
         .map_or("--".into(), |v| format!("{v} RPM"))
 }
 
+fn temperature(state: &Value, key: &str) -> String {
+    state["temperaturesC"][key]
+        .as_u64()
+        .map_or("--".into(), |v| format!("{v} °C"))
+}
+
 fn render(action: &Action, v: &Value) -> String {
     match action {
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
         Action::Status => format!(
-            "AcerAgentService {}  |  {}\nMode    {}\nFans    {}",
+            "{}  |  {}\nMode    {}\nFans    {}\nCPU     {}  |  GPU  {}",
             label(v, "service"),
             label(v, "power").to_uppercase(),
             label(v, "mode"),
             v["fanPreference"]
                 .as_str()
-                .unwrap_or_else(|| label(v, "fan"))
+                .unwrap_or_else(|| label(v, "fan")),
+            temperature(v, "cpu"),
+            temperature(v, "gpu")
         ),
         Action::Hardware => format!("Firmware    {} ({})", label(v, "mode"), label(v, "code")),
         Action::Device(..) => device::describe(v),
@@ -102,7 +121,9 @@ fn render(action: &Action, v: &Value) -> String {
             .map(|key| device::describe(&v[*key]))
             .collect::<Vec<_>>()
             .join("\n"),
-        Action::Startup(_) | Action::Persist(_) => label(v, "message").to_owned(),
+        Action::Power(_) | Action::Startup(_) | Action::Persist(_) => {
+            label(v, "message").to_owned()
+        }
         Action::Rpm => format!("CPU    {}\nGPU    {}", speed(v, "cpu"), speed(v, "gpu")),
         Action::Custom(_) => label(v, "message").to_owned(),
         Action::Profiles => {
@@ -128,10 +149,20 @@ fn render(action: &Action, v: &Value) -> String {
             );
             lines.join("\n")
         }
+        Action::DirectMode(_) => {
+            let gpu = v["gpuOffsetMHz"]
+                .as_i64()
+                .map(|n| format!(" | GPU P0 {n:+} MHz"))
+                .unwrap_or_default();
+            format!(
+                "WMI mode {}{gpu} | Preferences unchanged.",
+                label(v, "current")
+            )
+        }
         Action::Change(..) => {
             let message = if v["changed"] == true {
                 format!(
-                    "{}: {} -> {}  |  Confirmed by Acer after 3 s.",
+                    "{}: {} -> {}  |  Verified after 3 s.",
                     label(v, "setting"),
                     label(v, "previous"),
                     label(v, "current")
@@ -143,7 +174,11 @@ fn render(action: &Action, v: &Value) -> String {
                     label(v, "current")
                 )
             };
-            format!("{message} Saved for {}.", label(v, "savedFor"))
+            let gpu = v["gpuOffsetMHz"]
+                .as_i64()
+                .map(|n| format!(" GPU P0 {n:+} MHz."))
+                .unwrap_or_default();
+            format!("{message}{gpu} Saved for {}.", label(v, "savedFor"))
         }
         Action::Tui => String::new(),
     }
@@ -165,10 +200,12 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
         Action::Device(key, op) => device::execute(key, op)?,
         Action::Startup(operation) => service::startup(operation)?,
         Action::Persist(operation) => persist::run(operation)?,
+        Action::Power(operation) => power::command(operation)?,
         Action::Profiles => control::profiles()?,
         Action::Status => control::status(&mut Session::open()?)?,
         Action::Rpm => control::rpm(&mut Session::open()?)?,
         Action::Custom(rpm) => persist::custom(&mut Session::open()?, *rpm)?,
+        Action::DirectMode(target) => service::direct_mode(target)?,
         Action::Change(setting, target) => {
             persist::remember(&mut Session::open()?, *setting, target)?
         }
@@ -181,9 +218,7 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
     } else {
         println!("{}", render(&action, &result));
         if matches!(action, Action::Change(Setting::Mode, _)) {
-            println!(
-                "Check with 'nitrosense hardware'. Opening NitroSense may restore the saved mode."
-            );
+            println!("Check with 'nitrosense hardware'.");
         }
     }
     if matches!(action, Action::Settings)
@@ -196,6 +231,13 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
 
 fn main() -> ExitCode {
     let mut argv: Vec<_> = std::env::args().skip(1).collect();
+    if argv == ["--power-worker"] {
+        return if power::worker().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let machine = argv.iter().any(|v| v == "--json");
     argv.retain(|v| v != "--json");
     let args: Vec<_> = argv.iter().map(String::as_str).collect();

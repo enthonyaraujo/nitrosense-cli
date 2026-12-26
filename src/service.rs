@@ -1,17 +1,18 @@
-use crate::control::{Acer, AppResult};
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use crate::control::{self, AppResult, Setting};
+pub use crate::hardware::Session;
+use serde_json::Value;
+use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
 
-const BRIDGE: &str = concat!(
-    include_str!("../acer.cjs"),
-    "\n",
-    include_str!("bridge.cjs")
-);
-const NODE: &str = r"C:\Program Files\nodejs\node.exe";
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+
+pub fn hardware() -> AppResult<Value> {
+    control::decode_wmi(Session::open()?.mode()? << 8)
+}
+
+pub fn direct_mode(target: &str) -> AppResult<Value> {
+    control::change(&mut Session::open()?, Setting::Mode, target, thread::sleep)
+}
 
 pub fn login(operation: &str) -> AppResult<Value> {
     let output = command(POWERSHELL)
@@ -20,7 +21,6 @@ pub fn login(operation: &str) -> AppResult<Value> {
             "NITROSENSE_LOGIN_EXE",
             std::env::current_exe().map_err(|e| e.to_string())?,
         )
-        .env_remove("NITROSENSE_LOGIN_JS")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -57,11 +57,6 @@ pub fn startup(operation: &str) -> AppResult<Value> {
     serde_json::from_slice(&output.stdout).map_err(|_| "Invalid startup response.".into())
 }
 
-pub struct Session {
-    child: Child,
-    reader: BufReader<ChildStdout>,
-}
-
 fn command(path: &str) -> Command {
     let mut cmd = Command::new(path);
     #[cfg(windows)]
@@ -73,64 +68,4 @@ fn command(path: &str) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     cmd
-}
-
-impl Session {
-    pub fn open() -> AppResult<Self> {
-        let mut child = command(NODE)
-            .args(["-e", BRIDGE])
-            .env_remove("NODE_OPTIONS")
-            .env_remove("NODE_PATH")
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Could not start the Acer SDK bridge with {NODE}: {e}"))?;
-        let reader = BufReader::new(child.stdout.take().unwrap());
-        Ok(Self { child, reader })
-    }
-}
-
-impl Acer for Session {
-    fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
-        if matches!(op,"fan"|"fans"|"set-fan"|"rpm"|"power"|"temperatures") {
-            return crate::hardware::Session::open()?.call(op,value);
-        }
-        let stdin = self.child.stdin.as_mut().ok_or("SDK bridge is closed.")?;
-        writeln!(stdin, "{}", json!({"op":op,"value":value})).map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        if self
-            .reader
-            .read_line(&mut line)
-            .map_err(|e| e.to_string())?
-            == 0
-        {
-            return Err("Acer SDK bridge disconnected. Check Node.js and NitroSense.".into());
-        }
-        let response: Value = serde_json::from_str(&line).map_err(|_| "Invalid SDK response.")?;
-        if let Some(e) = response["error"].as_str() {
-            return Err(e.into());
-        }
-        response
-            .get("result")
-            .cloned()
-            .ok_or("Missing SDK result.".into())
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        // Let the bridge receive EOF and close the SDK socket normally.
-        drop(self.child.stdin.take());
-        for _ in 0..20 {
-            if let Ok(Some(_)) = self.child.try_wait() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-pub fn hardware() -> AppResult<Value> {
-    crate::control::decode_wmi(crate::hardware::Session::open()?.mode()? << 8)
 }

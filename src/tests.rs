@@ -12,7 +12,7 @@ impl Device {
     fn new() -> Self {
         Self {
             state: json!({
-                "version":"1.2.2111.3","power":1,"mode":1,"modes":[0,1,4,6],
+                "version":"WMI/ACPI","power":1,"mode":1,"modes":[0,1,4,6],
                 "fan":{"mode":0,"custom_fan_data":[{"fan_name":"CPU","fan_custom_speed":60}]},
                 "fans":[{"fan_name":"CPU"}], "rpm":{"cpu":0,"gpu":"2145"}
             }),
@@ -24,8 +24,19 @@ impl Device {
 }
 
 impl Acer for Device {
+    fn cancel_performance(&mut self) -> AppResult<()> {
+        self.state["recovered"] = json!(true);
+        Ok(())
+    }
+    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
+        Ok(self.state["gpuOffsetMHz"].as_i64())
+    }
+
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
         if let Some(key) = op.strip_prefix("set-") {
+            if key == "mode" && self.state["simulateGpu"] == true {
+                self.state["gpuOffsetMHz"] = json!(if value == 4 { 100 } else { 0 });
+            }
             self.writes.push((op.into(), value.clone()));
             self.state[key] = value;
             return Ok(json!(true));
@@ -73,24 +84,24 @@ fn device_settings_default_to_read_only() {
 
 #[test]
 fn keyboard_timeout_checks_the_previous_state() {
-    let mut sdk = Device::new();
-    assert!(device::keyboard(&mut sdk, "on", |_| {}).is_err());
-    sdk.state["backlight"] = json!(1);
+    let mut hw = Device::new();
+    assert!(device::keyboard(&mut hw, "on", |_| {}).is_err());
+    hw.state["backlight"] = json!(1);
     assert_eq!(
-        device::keyboard(&mut sdk, "on", |_| {}).unwrap()["changed"],
+        device::keyboard(&mut hw, "on", |_| {}).unwrap()["changed"],
         false
     );
-    assert!(sdk.writes.is_empty());
+    assert!(hw.writes.is_empty());
     assert_eq!(
-        device::keyboard(&mut sdk, "off", |_| {}).unwrap()["enabled"],
+        device::keyboard(&mut hw, "off", |_| {}).unwrap()["enabled"],
         false
     );
     assert_eq!(
-        device::keyboard(&mut sdk, "on", |_| {}).unwrap()["timeoutSeconds"],
+        device::keyboard(&mut hw, "on", |_| {}).unwrap()["timeoutSeconds"],
         30
     );
     assert_eq!(
-        sdk.writes,
+        hw.writes,
         vec![
             ("set-backlight".into(), json!(0)),
             ("set-backlight".into(), json!(1))
@@ -199,7 +210,7 @@ fn reads_do_not_write() {
     let status = control::status(&mut dev).unwrap();
     assert_eq!(
         status,
-        json!({"service":"1.2.2111.3","power":"ac","mode":"balanced","fan":"auto"})
+        json!({"service":"WMI/ACPI","power":"ac","mode":"balanced","fan":"auto"})
     );
     assert_eq!(control::rpm(&mut dev).unwrap(), json!({"cpu":0,"gpu":2145}));
     dev.state["rpm"] = json!({"cpu":1200});
@@ -211,13 +222,67 @@ fn reads_do_not_write() {
 }
 
 #[test]
-fn firmware_codes_are_distinct_from_service_ids() {
+fn firmware_codes_are_distinct_from_mode_ids() {
     for &(code, name) in control::MODES {
         assert_eq!(control::decode_wmi(code << 8).unwrap()["mode"], name);
     }
     assert!(control::decode_wmi(4).is_err());
     assert!(control::decode_wmi(0x010b).is_err());
     assert!(control::decode_wmi(0x0500).is_err());
+}
+
+#[test]
+fn direct_mode_is_explicit_and_limited_to_profiles() {
+    assert_eq!(
+        parse(&["mode", "performance", "--wmi"], true),
+        Ok(Action::DirectMode("performance".into()))
+    );
+    assert!(parse(&["mode", "turbo", "--wmi"], false).is_err());
+    assert!(parse(&["fan", "max", "--wmi"], false).is_err());
+}
+
+#[test]
+fn performance_repairs_a_missing_offset_once_and_verifies_exit() {
+    let mut dev = Device::new();
+    dev.state["mode"] = json!(4);
+    dev.state["gpuOffsetMHz"] = json!(0);
+    dev.state["simulateGpu"] = json!(true);
+    for changed in [true, false] {
+        let result = control::change(&mut dev, Setting::Mode, "performance", |_| {}).unwrap();
+        assert_eq!(result["changed"], changed);
+        assert_eq!(result["gpuOffsetMHz"], 100);
+    }
+    let exit = control::change(&mut dev, Setting::Mode, "balanced", |_| {}).unwrap();
+    assert_eq!(exit["gpuOffsetMHz"], 0);
+    assert_eq!(
+        dev.writes,
+        vec![("set-mode".into(), json!(4)), ("set-mode".into(), json!(1))]
+    );
+}
+
+#[test]
+fn performance_rejects_unexpected_offsets_and_battery() {
+    let mut dev = Device::new();
+    dev.state["mode"] = json!(4);
+    dev.state["gpuOffsetMHz"] = json!(50);
+    assert!(control::change(&mut dev, Setting::Mode, "performance", |_| {}).is_err());
+    dev.state["power"] = json!(0);
+    dev.state["gpuOffsetMHz"] = json!(0);
+    assert!(control::change(&mut dev, Setting::Mode, "performance", |_| {}).is_err());
+    assert!(dev.writes.is_empty());
+}
+
+#[test]
+fn firmware_confirmation_alone_cannot_confirm_the_gpu() {
+    for (before, target, offset) in [(1, "performance", 0), (4, "balanced", 100)] {
+        let mut dev = Device::new();
+        dev.state["mode"] = json!(before);
+        dev.state["gpuOffsetMHz"] = json!(offset);
+        let err = control::change(&mut dev, Setting::Mode, target, |_| {}).unwrap_err();
+        assert!(err.contains("GPU P0"));
+        assert_eq!(dev.state["recovered"] == true, target == "performance");
+        assert_eq!(dev.writes.len(), 1);
+    }
 }
 
 #[test]
@@ -374,4 +439,27 @@ fn saved_scenarios_are_separate() {
         rows[0],
         json!({"active":true,"name":"Jogos","ac":"performance","battery":"balanced","fan":"custom"})
     );
+}
+#[test]
+fn power_monitor_only_accepts_known_actions() {
+    for action in ["start", "stop", "status"] {
+        assert_eq!(
+            parse(&["power", action], true),
+            Ok(Action::Power(action.into()))
+        );
+    }
+    assert!(parse(&["power", "restart"], false).is_err());
+    assert!(parse(&["power", "start", "extra"], true).is_err());
+}
+
+#[test]
+fn native_telemetry_is_read_only() {
+    let mut hw = Device::new();
+    hw.state["mode"] = json!(4);
+    hw.state["gpuOffsetMHz"] = json!(100);
+    hw.state["temperatures"] = json!({"cpu":54,"gpu":45});
+    let status = control::status(&mut hw).unwrap();
+    assert_eq!(status["gpuOffsetMHz"], 100);
+    assert_eq!(temperature(&status, "cpu"), "54 °C");
+    assert!(hw.writes.is_empty());
 }

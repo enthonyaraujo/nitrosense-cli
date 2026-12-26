@@ -4,10 +4,10 @@ Usage: nitrosense [COMMAND] [--json]
 
 Commands:
   tui                  Open the interactive dashboard (default)
-  status               Show power source, mode and fan control
+  status               Show power, mode, fans and temperatures
   hardware             Read the firmware mode via WMI
   rpm                  Show CPU and GPU fan speeds
-  profiles             List saved NitroSense scenarios
+  profiles             List imported local scenarios
   settings             Read all three device settings
   battery-limit [on|off]       80% cap (off allows a full charge)
   backlight-timeout [on|off]   30-second keyboard backlight timeout
@@ -15,12 +15,16 @@ Commands:
   startup status       Check Acer GUI startup tasks
   startup disable      Disable dedicated Acer GUI boot and logon tasks
   startup restore      Restore only tasks disabled by this CLI
+  power status         Show monitor state and last power transition
+  power start          Listen for power changes and resume
+  power stop           Stop the monitor and clear its GPU offset
   persist status       Show login restore and preferences by power source
-  persist enable       Restore saved preferences once at sign-in
+  persist enable       Restore preferences at sign-in
   persist disable      Remove the login shortcut and keep preferences
   persist save         Save the current mode and fan setting
   persist apply        Restore preferences for the current power source now
   mode <MODE>          Select quiet, balanced, performance or eco
+  mode <MODE> --wmi    Apply without saving preferences
   fan <SETTING>        Select auto or max
   fan custom <CPU> [GPU]  RPM targets (1000-8000, step 1000). One value sets both.
 
@@ -40,8 +44,12 @@ Examples:
   nitrosense usb-charging on
 
 Use quiet or performance on AC power and eco on battery.
+Use an administrator terminal. Requires ANV15-51 BIOS V1.60.
+Performance requires the tested RTX 3050 6 GB and NVIDIA NVML.
+Performance uses +100 MHz on GPU P0. Switch to balanced to reset it.
 Custom tunes percentages using measured RPM. No continuous regulation.
 Press 7 (CPU) or 8 (GPU), adjust with Left/Right, then Enter to apply both.
 Omit on/off or use status to read a device setting.
 Only mode and fan preferences are restored at sign-in.
-Opening the Acer app may restore the saved scenario.
+Mode and fan changes start a Windows power event monitor.
+Run power stop before replacing the executable.

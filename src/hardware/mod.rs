@@ -1,10 +1,11 @@
+mod gpu;
 mod settings;
 mod wmi;
 
 use crate::control::{self, Acer, AppResult};
-
+use gpu::Gpu;
 use serde_json::{json, Value};
-use std::{ptr::null_mut};
+use std::{ptr::null_mut, thread, time::Duration};
 use winapi::um::{
     winbase::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
     winreg::*,
@@ -64,14 +65,17 @@ fn behavior_word(mode: u64) -> AppResult<u64> {
 
 pub struct Session {
     wmi: Wmi,
+    _lock: crate::power::Lock,
 }
 impl Session {
     pub fn open() -> AppResult<Self> {
         if bios("SystemProductName")? != "Nitro ANV15-51" || bios("BIOSVersion")? != "V1.60" {
             return Err("This build requires a Nitro ANV15-51 with BIOS V1.60.".into());
         }
+        let lock = crate::power::Lock::hardware()?;
         Ok(Self {
             wmi: Wmi::open()?,
+            _lock: lock,
         })
     }
     fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
@@ -149,6 +153,84 @@ impl Session {
         }
         Ok(())
     }
+    fn set_mode(&self, mode: u64) -> AppResult<()> {
+        self.set("SetGamingMiscSetting", 11 | (mode << 8))
+    }
+    fn write_mode(&self, target: u64) -> AppResult<()> {
+        let source = supply()?;
+        if !control::available(source, target) || self.misc(10)? & (1 << target) == 0 {
+            return Err(format!("Mode unavailable on {source}."));
+        }
+        let before = self.mode()?;
+        let owned = crate::power::owns_offset();
+        let gpu = if before == 4 || target == 4 || owned {
+            Some(Gpu::open()?)
+        } else {
+            None
+        };
+        if let Some(gpu) = &gpu {
+            match gpu.mhz()? {
+                0 => (),
+                100 if before == 4 || owned => {
+                    if target != 4 {
+                        gpu.performance(false)?
+                    }
+                }
+                _ => return Err("Existing GPU offset does not match this profile.".into()),
+            }
+        }
+        if target != 4 && owned {
+            crate::power::mark_offset(false)?;
+        }
+        if supply()? != source || self.mode()? != before {
+            return Err("Power or mode changed before write.".into());
+        }
+        let apply = || -> AppResult<()> {
+            if before != target {
+                self.set_mode(target)?;
+            }
+            thread::sleep(Duration::from_millis(250));
+            if supply()? != source || self.mode()? != target {
+                return Err("Mode or power source changed.".into());
+            }
+            if target == 4 {
+                if !crate::power::running() {
+                    return Err("Power monitor stopped.".into());
+                }
+                crate::power::mark_offset(true)?;
+                gpu.as_ref()
+                    .ok_or("Missing NVIDIA device.")?
+                    .performance(true)?;
+                if supply()? != "ac" {
+                    return Err("Power changed during GPU adjustment.".into());
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = apply() {
+            if target == 4 {
+                let reset = self.leave_performance();
+                return Err(match reset {
+                    Ok(()) => format!("{e} Performance canceled."),
+                    Err(other) => format!("{e} Recovery: {other}"),
+                });
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub fn leave_performance(&self) -> AppResult<()> {
+        let reset = if crate::power::owns_offset() {
+            Gpu::open().and_then(|gpu| gpu.performance(false))
+        } else {
+            Ok(())
+        };
+        if self.mode()? == 4 {
+            self.set_mode(1)?;
+        }
+        reset?;
+        crate::power::mark_offset(false)
+    }
     pub fn temperatures(&self) -> Value {
         let read = |id| self.sensor(id).ok().filter(|t| (1..=120).contains(t));
         json!({"cpu":read(0x101),"gpu":read(0xa01)})
@@ -156,6 +238,27 @@ impl Session {
 }
 
 impl Acer for Session {
+    fn cancel_performance(&mut self) -> AppResult<()> {
+        if crate::power::owns_offset() {
+            self.leave_performance()?;
+        }
+        Ok(())
+    }
+    fn prepare_mode(&mut self, code: u64) -> AppResult<()> {
+        if !control::available(supply()?, code) {
+            return Err("Mode unavailable on this power source.".into());
+        }
+        crate::power::ensure()?;
+        if code == 4 && self.mode()? == 4 && Gpu::open()?.mhz()? == 100 {
+            crate::power::mark_offset(true)?;
+        } else if code != 4 && crate::power::owns_offset() && self.mode()? == code {
+            self.leave_performance()?;
+        }
+        Ok(())
+    }
+    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
+        Gpu::open()?.mhz().map(Some)
+    }
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
         Ok(match op{
             "temperatures"=>self.temperatures(),
@@ -166,6 +269,7 @@ impl Acer for Session {
                 let mask=self.misc(10)?;
                 json!(control::MODES.iter().filter_map(|&(n,_)|(mask&(1<<n)!=0).then_some(n)).collect::<Vec<_>>())
             }
+            "set-mode"=>{self.write_mode(value.as_u64().ok_or("Missing mode.")?)?;json!(true)}
             "fan"=>self.fan()?,
             "fans"=>json!(["CPU","GPU"].map(|name|json!({"fan_name":name,"fan_index":0,"fan_custom_min_speed":30,"fan_custom_max_speed":100}))),
             "set-fan"=>{self.write_fan(&value)?;json!(true)}
