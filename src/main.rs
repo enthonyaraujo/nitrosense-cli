@@ -261,6 +261,7 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
         Action::Profiles => control::profiles()?,
         Action::Status if model::basic_model().is_some() => v15::check()?,
         Action::Rpm if model::basic_model().is_some() => v15::check()?["rpm"].take(),
+        Action::Custom(rpm) if model::basic_model().is_some() => v15::custom(*rpm)?,
         Action::Change(kind, target) if model::basic_model().is_some() => {
             v15::change(*kind, target)?
         }

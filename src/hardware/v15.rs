@@ -31,6 +31,7 @@ struct State {
     power: &'static str,
     mode: u64,
     fan: u64,
+    percent: [u64; 2],
     rpm: [u64; 2],
     temperatures: [u64; 2],
 }
@@ -52,10 +53,12 @@ impl State {
             0xc3 => 2,
             _ => return Err("V15: unexpected fan layout.".into()),
         };
-        for channel in [1, 4] {
-            if hw.get("GetGamingFanSpeed", channel)? > 100 {
-                return Err("V15: invalid fan channel.".into());
-            }
+        let percent = [
+            hw.get("GetGamingFanSpeed", 1)?,
+            hw.get("GetGamingFanSpeed", 4)?,
+        ];
+        if percent.iter().any(|&p| p > 100) {
+            return Err("V15: invalid fan channel.".into());
         }
         let sensor = |id| hw.get("GetGamingSysInfo", id).map(|n| n & 0xffff);
         let rpm = [sensor(0x201)?, sensor(0x601)?];
@@ -70,17 +73,28 @@ impl State {
             power,
             mode,
             fan,
+            percent,
             rpm,
             temperatures,
         })
     }
 
     fn status(&self) -> Value {
-        json!({"service":"WMI/ACPI V15","access":"v15-basic","power":self.power,
+        let mut status = json!({"service":"WMI/ACPI V15","access":"v15-basic","power":self.power,
             "mode":Setting::Mode.name(self.mode),"fan":Setting::Fan.name(self.fan),
             "temperaturesC":{"cpu":self.temperatures[0],"gpu":self.temperatures[1]},
             "rpm":{"cpu":self.rpm[0],"gpu":self.rpm[1]},
-            "modeMask":"0x53","persistent":false})
+            "modeMask":"0x53","persistent":false});
+        status["basicFans"] = if self.rpm.contains(&0) {
+            json!(["auto", "max"])
+        } else {
+            json!(["auto", "max", "custom"])
+        };
+        if self.fan == 2 {
+            status["percent"] = json!({"cpu":self.percent[0],"gpu":self.percent[1]});
+            status["fanPreference"] = json!(crate::fan::saved(self.percent));
+        }
+        status
     }
 }
 
@@ -196,8 +210,109 @@ pub fn check() -> AppResult<Value> {
                     .then_some(name)
             })
             .collect::<Vec<_>>());
-        result["basicFans"] = json!(["auto", "max"]);
         Ok(result)
+    })
+}
+
+// Reuse the RPM tuner without giving it access to the full profile or its
+// saved settings. The session lock stays held across both channels.
+struct ManualFans<'a, H> {
+    hw: &'a H,
+    expected: State,
+    touched: bool,
+}
+
+impl<H: Firmware> ManualFans<'_, H> {
+    fn check(&self) -> AppResult<State> {
+        let now = State::read(self.hw)?;
+        if now.power != self.expected.power || now.mode != self.expected.mode {
+            return Err("V15: power source or mode changed.".into());
+        }
+        if now.rpm.contains(&0) {
+            return Err("V15: both fans must report positive RPM.".into());
+        }
+        if now.fan != self.expected.fan || (now.fan == 2 && now.percent != self.expected.percent) {
+            return Err("V15: fan behavior or percentages changed unexpectedly.".into());
+        }
+        Ok(now)
+    }
+
+    fn automatic(&self) -> AppResult<()> {
+        self.hw.set("SetGamingFanBehavior", behavior_word(0)?)?;
+        if self.hw.get("GetGamingFanBehavior", 9)? != 0x41 {
+            return Err("Automatic mode not confirmed.".into());
+        }
+        Ok(())
+    }
+}
+
+impl<H: Firmware> control::Acer for ManualFans<'_, H> {
+    fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
+        match op {
+            "fan" => {
+                let now = self.check()?;
+                super::fan_data(now.fan, now.percent)
+            }
+            "fans" => Ok(super::fan_limits()),
+            "power" => Ok(json!(u8::from(self.hw.power()? == "ac"))),
+            "rpm" => {
+                let [cpu, gpu] = self.check()?.rpm;
+                Ok(json!({"cpu":cpu,"gpu":gpu}))
+            }
+            "set-fan" => {
+                let percent = crate::fan::manual(&value).ok_or("Missing CPU/GPU percentages.")?;
+                let words = super::manual_words(percent)?;
+                self.check()?;
+                self.touched = true;
+                self.hw.set("SetGamingFanBehavior", behavior_word(2)?)?;
+                for word in words {
+                    if self.hw.power()? != self.expected.power
+                        || self.hw.get("GetGamingFanBehavior", 9)? != 0xc3
+                    {
+                        return Err("V15: manual mode or power changed during write.".into());
+                    }
+                    self.hw.set("SetGamingFanSpeed", word)?;
+                }
+                self.expected.fan = 2;
+                self.expected.percent = percent;
+                self.check()?;
+                Ok(json!(true))
+            }
+            _ => Err("Unsupported V15 fan operation.".into()),
+        }
+    }
+}
+
+fn tune(hw: &impl Firmware, targets: [u64; 2], wait: impl Fn(Duration)) -> AppResult<Value> {
+    let expected = State::read(hw)?;
+    let power = expected.power;
+    let mut fans = ManualFans {
+        hw,
+        expected,
+        touched: false,
+    };
+    match crate::fan::tune(&mut fans, targets, power, wait) {
+        Ok(mut result) => {
+            result["persistent"] = json!(false);
+            result["access"] = json!("v15-basic");
+            Ok(result)
+        }
+        Err(error) if fans.touched => match fans.automatic() {
+            Ok(()) => Err(format!("Automatic fans restored. {error}")),
+            Err(reset) => Err(format!(
+                "Fan recovery failed: {reset} Original error: {error}"
+            )),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+pub fn custom(targets: [u64; 2]) -> AppResult<Value> {
+    with_device(|session, report| {
+        if report["access"] != "v15-basic" {
+            return Err("Use the verified fan controller on this device.".into());
+        }
+        tune(&session.wmi, targets, thread::sleep)
     })
 }
 
@@ -236,6 +351,10 @@ mod tests {
         mask: u64,
         rpm: u64,
         writes: Cell<u32>,
+        percent: Cell<[u64; 2]>,
+        fail_gpu: bool,
+        fail_auto: bool,
+        stall_gpu: Cell<bool>,
     }
 
     impl Board {
@@ -247,6 +366,10 @@ mod tests {
                 mask: 0x53,
                 rpm: 2700,
                 writes: Cell::new(0),
+                percent: Cell::new([50, 50]),
+                fail_gpu: false,
+                fail_auto: false,
+                stall_gpu: Cell::new(false),
             }
         }
     }
@@ -260,7 +383,11 @@ mod tests {
                 ("GetGamingMiscSetting", 10) => self.mask,
                 ("GetGamingMiscSetting", 11) => self.mode.get(),
                 ("GetGamingFanBehavior", 9) => self.fan.get(),
-                ("GetGamingFanSpeed", 1 | 4) => 50,
+                ("GetGamingFanSpeed", 1) => self.percent.get()[0],
+                ("GetGamingFanSpeed", 4) => self.percent.get()[1],
+                ("GetGamingSysInfo", 0x601) if self.stall_gpu.get() => 0,
+                ("GetGamingSysInfo", 0x201) if self.fan.get() == 0xc3 => self.percent.get()[0] * 80,
+                ("GetGamingSysInfo", 0x601) if self.fan.get() == 0xc3 => self.percent.get()[1] * 60,
                 ("GetGamingSysInfo", 0x201 | 0x601) => self.rpm,
                 ("GetGamingSysInfo", 0x101 | 0xa01) => 55,
                 _ => panic!("unexpected read {method} {input}"),
@@ -270,11 +397,109 @@ mod tests {
             self.writes.set(self.writes.get() + 1);
             match (method, input) {
                 ("SetGamingMiscSetting", 0xb | 0x10b | 0x60b) => self.mode.set(input >> 8),
-                ("SetGamingFanBehavior", 0x410009 | 0x820009) => self.fan.set(input >> 16),
+                ("SetGamingFanBehavior", 0x410009) if self.fail_auto => {
+                    return Err("reset failed".into())
+                }
+                ("SetGamingFanBehavior", 0x410009 | 0x820009 | 0xc30009) => {
+                    self.fan.set(input >> 16)
+                }
+                ("SetGamingFanSpeed", word) => {
+                    assert_eq!(self.fan.get(), 0xc3);
+                    assert!((30..=100).contains(&(word >> 8)));
+                    let mut values = self.percent.get();
+                    match word & 255 {
+                        1 => values[0] = word >> 8,
+                        4 if self.fail_gpu => return Err("GPU write rejected".into()),
+                        4 => values[1] = word >> 8,
+                        _ => panic!("wrong fan channel"),
+                    }
+                    self.percent.set(values);
+                }
                 _ => panic!("unexpected write {method} {input}"),
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn v15_tunes_separate_channels_and_skips_identical_targets() {
+        let board = Board::new();
+        let result = tune(&board, [4000, 5000], |_| {}).unwrap();
+        assert_eq!(result["persistent"], false);
+        assert_eq!(result["withinTolerance"], true);
+        assert_eq!(result["rpm"], json!({"cpu":4000,"gpu":4800}));
+        assert_eq!(board.percent.get(), [50, 80]);
+        assert_eq!(board.writes.get(), 9);
+        let state = State::read(&board).unwrap().status();
+        assert_eq!(state["fanPreference"], "custom 50% 80%");
+        assert_eq!(state["percent"], result["percent"]);
+        assert_eq!(
+            tune(&board, [4000, 5000], |_| panic!()).unwrap()["changed"],
+            false
+        );
+        assert_eq!(board.writes.get(), 9);
+        apply(&board, Setting::Fan, "auto", |_| {}).unwrap();
+        assert_eq!(board.fan.get(), 0x41);
+    }
+
+    #[test]
+    fn invalid_targets_and_stalled_channels_block_manual_before_writes() {
+        let board = Board::new();
+        assert!(tune(&board, [1500, 3000], |_| panic!()).is_err());
+        board.stall_gpu.set(true);
+        assert!(tune(&board, [4000, 5000], |_| panic!()).is_err());
+        assert_eq!(board.writes.get(), 0);
+        assert_eq!(
+            State::read(&board).unwrap().status()["basicFans"],
+            json!(["auto", "max"])
+        );
+    }
+
+    #[test]
+    fn failed_second_channel_reverts_both_or_reports_failed_recovery() {
+        for fail_auto in [true, false] {
+            let board = Board {
+                fail_gpu: true,
+                fail_auto,
+                ..Board::new()
+            };
+            let error = tune(&board, [3000, 5000], |_| panic!()).unwrap_err();
+            assert!(error.contains("GPU write rejected"));
+            assert_eq!(error.contains("Fan recovery failed"), fail_auto);
+            assert_eq!(board.fan.get() == 0x41, !fail_auto);
+            assert_eq!(board.writes.get(), 4);
+        }
+    }
+
+    #[test]
+    fn v15_reverts_on_late_stall_power_loss_or_wrong_readback() {
+        for failure in 0..4 {
+            let board = Board::new();
+            let error = tune(&board, [4000, 5000], |ms| {
+                if ms.as_millis() == 2500 {
+                    match failure {
+                        0 => board.stall_gpu.set(true),
+                        1 => board.power.set("battery"),
+                        2 => board.percent.set([55, 55]),
+                        _ => board.mode.set(4),
+                    }
+                }
+            })
+            .unwrap_err();
+            assert!(error.contains("Automatic fans restored"));
+            assert_eq!(board.fan.get(), 0x41);
+            assert_eq!(board.writes.get(), 4);
+        }
+    }
+
+    #[test]
+    fn v15_respects_floor_and_reports_unreachable_rpm() {
+        let board = Board::new();
+        board.power.set("battery");
+        let result = tune(&board, [1000, 8000], |_| {}).unwrap();
+        assert_eq!(board.percent.get(), [30, 100]);
+        assert_eq!(result["withinTolerance"], false);
+        assert_eq!(board.power.get(), "battery");
     }
 
     #[test]

@@ -128,6 +128,12 @@ impl Dashboard {
             return text;
         }
         match text {
+            "Manual control requires two positive RPM readings." => {
+                "Controle manual exige duas rotações positivas."
+            }
+            "V15: both fans must report positive RPM." => {
+                "As duas ventoinhas devem indicar RPM positivo."
+            }
             "V15 basic controls. Changes are not saved." => {
                 "Controles básicos V15. Alterações sem persistência."
             }
@@ -271,6 +277,13 @@ impl Dashboard {
         !self.device_page && self.selected >= CUSTOM
     }
 
+    fn manual_available(&self) -> bool {
+        !self.basic
+            || self.state["basicFans"]
+                .as_array()
+                .is_some_and(|modes| modes.iter().any(|m| m == "custom"))
+    }
+
     fn fan_targets(&self) -> [u64; 2] {
         self.targets.unwrap_or_else(|| {
             ["cpu", "gpu"].map(|key| {
@@ -286,7 +299,7 @@ impl Dashboard {
     fn navigate(&mut self, code: KeyCode) {
         let count = if self.device_page {
             device::KEYS.len() * 2
-        } else if self.basic {
+        } else if !self.manual_available() {
             OPTIONS.len()
         } else {
             CUSTOM + 2
@@ -389,6 +402,9 @@ impl Dashboard {
             }
         };
         page.failed = message.is_err();
+        if self.custom_selected() && !self.manual_available() {
+            self.selected = 4;
+        }
         if self.device_page == devices {
             self.report(message);
         }
@@ -417,8 +433,20 @@ impl Dashboard {
             if self.state["access"] != "v15-basic" {
                 return Err("Some readings unavailable. Press R to retry.".into());
             }
-            let (kind, target) = OPTIONS[self.selected];
-            let result = crate::v15::change(kind, target);
+            let (action, result) = if self.custom_selected() {
+                if !self.manual_available() {
+                    return Err("Manual control requires two positive RPM readings.".into());
+                }
+                let rpm = self.fan_targets();
+                self.targets = Some(rpm);
+                (Action::Custom(rpm), crate::v15::custom(rpm))
+            } else {
+                let (kind, target) = OPTIONS[self.selected];
+                (
+                    Action::Change(kind, target.into()),
+                    crate::v15::change(kind, target),
+                )
+            };
             self.state = Value::Null;
             self.speeds = Value::Null;
             self.firmware.clear();
@@ -427,11 +455,14 @@ impl Dashboard {
                 self.speeds = state["rpm"].take();
                 self.state = state;
             }
+            if self.custom_selected() && !self.manual_available() {
+                self.selected = 4;
+            }
             let response = result?;
             if self.state.is_null() {
                 return Err("Some readings unavailable. Press R to retry.".into());
             }
-            return Ok(render(&Action::Change(kind, target.into()), &response));
+            return Ok(render(&action, &response));
         }
         if self.device_page {
             let key = device::KEYS[self.selected / 2];
@@ -660,7 +691,15 @@ impl Dashboard {
             }
             let custom = self.custom_selected();
             let targets = self.fan_targets();
-            for (i, name) in ["CPU", "GPU"].iter().enumerate().filter(|_| !self.basic) {
+            let manual = self.manual_available();
+            if !manual && !s.is_null() {
+                row(
+                    13,
+                    MUTED,
+                    "Manual control requires two positive RPM readings.",
+                )?;
+            }
+            for (i, name) in ["CPU", "GPU"].iter().enumerate().filter(|_| manual) {
                 let selected = self.selected == CUSTOM + i;
                 let color = if selected {
                     ORANGE
@@ -691,10 +730,10 @@ impl Dashboard {
             row(
                 17,
                 MUTED,
-                if self.basic && gpu.is_empty() {
-                    "V15 basic controls. Changes are not saved."
-                } else if custom {
+                if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
+                } else if self.basic && gpu.is_empty() {
+                    "V15 basic controls. Changes are not saved."
                 } else {
                     &gpu
                 },
@@ -702,7 +741,7 @@ impl Dashboard {
             row(
                 18,
                 Color::White,
-                if self.basic {
+                if !manual {
                     "Up/Down or 1-6  Select     Enter  Apply     R  Refresh"
                 } else {
                     "Up/Down or 1-8  Select     Enter  Apply     R  Refresh"
@@ -843,7 +882,11 @@ pub fn run(model: &'static str, basic: bool) -> io::Result<()> {
                 .into();
                 ui.draw()?;
                 // Consume any older snapshot before applying, never after the verified write.
+                let selected = ui.selected;
                 ui.finish(ui.device_page);
+                if code == KeyCode::Enter && ui.selected != selected {
+                    continue;
+                }
                 let result = if code == KeyCode::Enter {
                     let response = ui.apply();
                     if response.is_err() {
@@ -871,7 +914,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn basic_dashboard_includes_performance_but_no_custom_fan_or_device_page() {
+    fn basic_dashboard_requires_fan_telemetry_for_custom_controls() {
         let mut ui = Dashboard {
             basic: true,
             ..Default::default()
@@ -880,6 +923,13 @@ mod tests {
         assert_eq!(OPTIONS[ui.selected], (Setting::Fan, "max"));
         ui.navigate(KeyCode::Char('7'));
         assert!(!ui.custom_selected());
+        ui.state = json!({"basicFans":["auto","max","custom"]});
+        ui.navigate(KeyCode::Char('7'));
+        assert!(ui.custom_selected());
+        ui.navigate(KeyCode::Right);
+        ui.navigate(KeyCode::Char('8'));
+        ui.navigate(KeyCode::Left);
+        assert_eq!(ui.fan_targets(), [5000, 3000]);
         ui.switch_page();
         assert!(!ui.device_page);
         assert!(OPTIONS.contains(&(Setting::Mode, "performance")));
