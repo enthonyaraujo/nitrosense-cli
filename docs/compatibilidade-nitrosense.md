@@ -73,20 +73,30 @@ No ANV15-51 testado, a associação do modo 4 a +100 MHz em P0 e memória inalte
 
 ## Controles experimentais do Nitro V 15
 
-Na versão 0.4.0 o [backend básico](../src/hardware/v15.rs) aceita um subconjunto das operações. O [seletor](../src/hardware/model.rs) dá prioridade ao perfil completo do ANV15-51 V1.60. A tabela abaixo serve para identificar plataformas candidatas. Nenhuma entrada dessa tabela concede acesso à NVML.
+Na versão 0.4.0 o [backend básico](../src/hardware/v15.rs) aceita um subconjunto das operações. O [seletor](../src/hardware/model.rs) dá prioridade ao perfil completo do ANV15-51 V1.60. O ajuste de núcleo P0 em Desempenho é +100 MHz para os 12 pares. A coluna de 0 MHz indica que o CLI não escreve na memória.
 
-| Modelo | SUBSYS NVIDIA | DEV aceitos |
-|---|---|---|
-| Nitro ANV15-41 | 17581025 | 28A0, 28A1, 25AC, 25AD |
-| Nitro ANV15-42 | 18551025 | 28A1, 25AC |
-| Nitro ANV15-51 | 171E1025 | 25AC, 25AD, 28A1 |
-| Nitro ANV15-52 | 18541025 | 25AC, 25AD, 28A1 |
+| Modelo | SUBSYS NVIDIA | DEV com VRAM 0 MHz | DEV com VRAM +200 MHz | Chave do INI |
+|---|---|---|---|---|
+| Nitro ANV15-41 | 17581025 | 25AC | 28A0, 28A1, 25AD | Performance |
+| Nitro ANV15-42 | 18551025 | 28A1, 25AC | — | Performance |
+| Nitro ANV15-51 | 171E1025 | 25AC | 25AD, 28A1 | Extreme |
+| Nitro ANV15-52 | 18541025 | 25AC | 25AD, 28A1 | Extreme |
 
 1. A candidatura exige fabricante Acer, nome exato, placa informada, revisão com dois dígitos após V1. ou V2. e placa Sportage_RTH no ANV15-51. Essa regra de formato é uma escolha experimental do CLI. Não existe evidência de validação física para todas essas revisões.
 2. O inventário compara os dados CIM e do registro, exige uma NVIDIA com o par PCI correspondente, um ID ACPI 1025/165F com subsistema listado na extensão x64 e uma única instância AcerGamingFunction APGe_0 com as assinaturas esperadas. Em `detect --json`, `v15.metadataMatch` informa essa etapa. Se ela falhar, veja `v15.blockedBy` e `issues`.
 3. Antes de alterar qualquer configuração, o backend básico consulta a alimentação, a máscara 0x53, o modo atual, o comportamento das duas ventoinhas, os canais 1 e 4, as RPM e as temperaturas. Respostas divergentes bloqueiam a operação. Execute `nitrosense v15-check --json` para repetir apenas as leituras. O campo `controlProfile` identifica o perfil normal da máquina. `basicModes` e `basicFans` se referem apenas ao subconjunto básico.
-4. No perfil básico só são enviados os modos 0, 1 ou 6 respeitando a fonte e os comportamentos automático ou máximo. Não há transição de ou para Desempenho. Antes da escrita, o programa confere novamente modo, comportamento e fonte. Após uma escrita, verifica o resultado em 0,5 e 3 segundos. Em caso de erro não repete a escrita. A configuração pode ter mudado mesmo nesse caso. Verifique o estado atual com `status` e `rpm`.
+4. O perfil básico aceita os modos 0, 1, 4 e 6 respeitando a fonte e os comportamentos automático ou máximo. Desempenho exige tomada e monitor compatível. Cada alteração passa por releituras do firmware. Em caso de erro, verifique o estado com `status` e `rpm`.
 5. O teste local de leitura comparou os dois caminhos no ANV15-51 V1.60. O mesmo modo, a mesma alimentação e o mesmo comportamento das ventoinhas foram observados. As escritas do backend básico foram exercitadas em testes simulados. Faltam validações físicas das demais combinações e dos efeitos após desconexão, suspensão e reinicialização.
+
+### Desempenho no V15
+
+No AcerHardwareService.exe local 1.2.2108.1, as leituras de Extreme e Performance alimentam o mesmo campo de núcleo (RVA 0x41C70). As chaves RAM_Extreme e RAM_Performance alimentam 0x41C50. A rotina de nível 2 carrega os dois campos em 0xE292 e 0xE29A, multiplica ambos por 1000 e prepara dois domínios para NVAPI. Os arquivos INI específicos de cada modelo definem qual variante está presente.
+
+O [cliente da GPU](../src/hardware/gpu.rs) usa os domínios gráficos e memória da [NVML](https://github.com/NVIDIA/go-nvml/blob/main/pkg/nvml/nvml.h), com deslocamentos absolutos em MHz no estado P0. A seleção usa modelo e identificação PCI da única NVIDIA. Os limites de cada domínio necessário são conferidos antes da escrita. Cada ajuste é relido. Se falhar entre os domínios, o CLI tenta desfazer os valores gerenciados, preservando valores estranhos ao perfil. Uma falha de recuperação é reportada. Não execute outro controlador em paralelo.
+
+O perfil experimental inicia o monitor ao aplicar Desempenho. Ele tenta zerar os ajustes gerenciados e sair desse modo na bateria, ao retomar ou ao parar o monitor. Não restaura preferências no login. O perfil completo preserva a restauração por fonte. Um monitor antigo precisa ser atualizado antes de aplicar o novo fluxo.
+
+O campo `performanceTarget` indica a meta do arquivo. `gpuOffsetMHz` e `gpuMemoryOffsetMHz` são leituras. No ANV15-51 com 25AC/171E1025, a leitura em Desempenho retornou 100 e 0. As outras 11 combinações ainda exigem validação física. Os testes com driver simulado verificam limites, repetição, falha parcial, leitura divergente, perda de energia entre escritas e limpeza dos dois domínios.
 
 ## Como obter o inventário
 

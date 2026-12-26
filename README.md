@@ -8,7 +8,7 @@ Version 0.4.0 identifies Acer Nitro laptops and enables hardware control through
 
 - Windows x64. The catalog covers 60 names found in Acer packages. The full profile is verified on **Nitro ANV15-51, Sportage_RTH board, BIOS V1.60**. Experimental basic controls are available for eligible Nitro V 15 systems. Other models remain inventory-only.
 - Use `nitrosense detect --json` to inspect hardware identity, PCI IDs, WMI instances and signatures. A `match` in `interfaceEvidence` confirms expected methods only. Firmware command semantics require independent testing. If `issues` reports restricted access, retry in an elevated terminal. See the [model investigation (Portuguese)](docs/compatibilidade-nitrosense.md).
-- Performance mode requires the NVIDIA driver with NVML and the verified RTX 3050 Laptop 6 GB (PCI 25AC, subsystem 171E1025).
+- Performance requires AC, an NVIDIA driver with NVML and one of the 12 documented PCI combinations. Only the RTX 3050 Laptop 6 GB (25AC/171E1025) has been tested on hardware. Other combinations are experimental.
 - Run `dist\NitroSense-CLI-Setup.exe` or use `dist\nitrosense.exe` directly. Use an administrator terminal for hardware commands. The dashboard and login shortcut may request Windows administrator approval.
 - Per-user installation keeps the existing `%APPDATA%\npm\nitrosense.exe` path for compatibility. Close the dashboard before upgrading or uninstalling. Setup stops the power monitor automatically and restarts it after an upgrade if it was running. Removal keeps saved preferences.
 - When available, a summary of the Acer scenarios is imported once into `%LOCALAPPDATA%\NitroSense-CLI\preferences\profiles.json`. Portable users should run `nitrosense profiles` before removing the Acer app. The active scenario is a snapshot. Use `status` for live settings.
@@ -19,9 +19,11 @@ ANV15-41, ANV15-42, ANV15-51 and ANV15-52 with V1.xx or V2.xx BIOS strings are c
 
 In an administrator terminal run `nitrosense detect --json` for metadata and `nitrosense v15-check --json` for a read-only firmware check. The latter reports the control profile, mode mask, temperatures, RPM and basic options for the current power source.
 
-With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` (AC), `mode balanced`, `mode eco` (battery), `fan auto` or `fan max`. The dashboard offers these five controls. Every operation repeats the checks. If already in Performance, leave that mode using the controller that enabled it before changing modes. Avoid running multiple controllers concurrently.
+With `v15-basic`, use `status`, `rpm`, `hardware`, `mode quiet` or `mode performance` (AC), `mode balanced`, `mode eco` (battery), `fan auto` or `fan max`. The dashboard offers six controls. Every operation repeats the checks. Avoid running multiple controllers concurrently.
 
-Basic commands do not save preferences, start a monitor or reapply settings on power transitions. Firmware may retain the last setting. Performance, GPU offsets, manual RPM, device settings and automatic restore require the full profile.
+Performance starts the monitor to clear managed offsets on AC loss, resume and `power stop`. The basic profile does not save preferences or reapply Performance on reconnect. Manual RPM, device settings and preference restore require the full profile.
+
+In `v15-check --json`, compare `performanceTarget` (Acer target) with `gpuOffsetMHz` and `gpuMemoryOffsetMHz` (P0 readings). Check the driver and limits if `gpuError` appears. Use Setup to upgrade if an older power monitor is running.
 
 ## Full profile usage
 
@@ -55,7 +57,7 @@ For custom fan control, select **7** (CPU) or **8** (GPU), adjust in 1,000 RPM s
 
 ## Full profile power and performance
 
-Use quiet, balanced or performance on AC, and balanced or eco on battery. **Performance sets the P0 graphics offset to +100 MHz** and leaves memory unchanged. Leaving performance restores 0 MHz. Avoid running a second overclock or fan controller concurrently.
+Use quiet, balanced or performance on AC, and balanced or eco on battery. **Performance sets the P0 graphics offset to +100 MHz**. It leaves VRAM untouched on zero-memory profiles or applies +200 MHz according to model and PCI subsystem. Leaving Performance clears managed offsets. Avoid running a second overclock or fan controller concurrently.
 
 Applying a mode, fans or saved preferences starts one background instance of `nitrosense.exe` in the interactive session. It waits for Windows power and resume notifications. It restores separate AC and battery preferences and removes the managed GPU adjustment when unplugged. An incompatible profile falls back to balanced if no alternative is saved. `power status` shows the last event result. Use `power stop` to exit and clear the managed offset. Avoid force-stopping the worker.
 

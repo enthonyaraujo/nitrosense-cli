@@ -49,10 +49,11 @@ Examples:
 Use quiet or performance on AC power and eco on battery.
 Use an administrator terminal for hardware commands. See detect --json.
 ANV15-41/42/51/52 candidates must pass identity and live firmware checks.
-V15 basic: quiet/balanced/eco and fan auto/max. No automatic restore.
-Performance, manual RPM and device settings require a verified profile.
-Performance requires the tested RTX 3050 6 GB and NVIDIA NVML.
-Performance uses +100 MHz on GPU P0. Switch to balanced to reset it.
+V15 basic: quiet/balanced/performance/eco and fan auto/max. No login restore.
+Manual RPM and device settings require a full profile.
+Performance requires AC, a matching PCI profile, NVML and the power monitor.
+P0 graphics +100 MHz, memory +0 or +200 MHz per Acer profile.
+Use v15-check to compare targets with readings. Balanced clears managed offsets.
 Custom tunes percentages using measured RPM. No continuous regulation.
 Press 7 (CPU) or 8 (GPU), adjust with Left/Right, then Enter to apply both.
 Omit on/off or use status to read a device setting.
