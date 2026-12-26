@@ -133,7 +133,7 @@ impl Gpu {
     }
     pub fn performance(&self, enable: bool) -> AppResult<()> {
         adjust(self, self.memory, enable, || {
-            super::supply().is_ok_and(|s| s == "ac") && crate::power::running()
+            super::supply().is_ok_and(|s| s == "ac") && crate::power::supports_v15()
         })
     }
 }

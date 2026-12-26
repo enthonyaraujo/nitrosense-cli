@@ -121,13 +121,15 @@ pub fn parse_saved(value: &str) -> AppResult<[u64; 2]> {
 
 pub fn restore(hw: &mut impl Acer, value: &str, wait: impl Fn(Duration)) -> AppResult<()> {
     let speeds = parse_saved(value)?;
+    readings(hw)?;
     let current = hw.get("fan")?;
     let layout = channels(&hw.get("fans")?, &current)?;
     send(hw, &current, &layout, speeds, &wait)?;
+    readings(hw)?;
     Ok(())
 }
 
-fn readings(hw: &mut impl Acer) -> AppResult<[u64; 2]> {
+pub(crate) fn readings(hw: &mut impl Acer) -> AppResult<[u64; 2]> {
     let data = control::rpm(hw)?;
     let read = |name: &str| {
         data[name]

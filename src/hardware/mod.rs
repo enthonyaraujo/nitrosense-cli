@@ -126,22 +126,25 @@ impl Session {
         })
     }
     pub fn reset_managed() -> AppResult<()> {
+        Self::reset_locked(crate::power::Lock::hardware()?).map(drop)
+    }
+    pub(crate) fn reset_locked(lock: crate::power::Lock) -> AppResult<crate::power::Lock> {
+        if !crate::power::owns_offset() {
+            return Ok(lock);
+        }
         // Reset clocks before connecting to WMI. CIM and firmware telemetry
         // can be temporarily unavailable on resume and during AC loss.
         let name = model::basic_model()
             .or_else(|| model::require_profile().ok().map(|p| p.model))
             .ok_or("Cannot identify the GPU platform during recovery.")?;
-        let lock = crate::power::Lock::hardware()?;
-        if !crate::power::owns_offset() {
-            return Ok(());
-        }
         let reset = Gpu::open(name).and_then(|gpu| gpu.performance(false));
         let session = Self {
             model: name,
             wmi: Wmi::open(v15::INSTANCE)?,
             _lock: lock,
         };
-        session.finish_reset(reset)
+        session.finish_reset(reset)?;
+        Ok(session._lock)
     }
     fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
         self.wmi.gaming(method, arg)
@@ -280,6 +283,10 @@ impl Session {
     fn finish_reset(&self, reset: AppResult<()>) -> AppResult<()> {
         if self.mode()? == 4 {
             self.set_mode(1)?;
+            thread::sleep(Duration::from_millis(500));
+            if self.mode()? != 1 {
+                return Err("Balanced mode was not confirmed during GPU recovery.".into());
+            }
         }
         reset?;
         crate::power::mark_offset(false)

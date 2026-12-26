@@ -497,7 +497,7 @@ pub(crate) fn restore(dir: &std::path::Path, expected: Option<&str>) -> AppResul
         return Err("V15: stale power notification.".into());
     }
     power::ensure_v15()?;
-    persist::apply_saved(dir, state.power, Some(state.mode), |kind, target| {
+    persist::apply_saved(dir, state.power, state.mode, |kind, target| {
         set_checked(&mut session, &report, state.power, kind, target).map(|_| ())
     })
 }
@@ -547,7 +547,7 @@ mod tests {
         persist::save_snapshot(&dir, &State::read(&board).unwrap().status()).unwrap();
         let restore = || {
             let current = State::read(&board)?;
-            persist::apply_saved(&dir, current.power, Some(current.mode), |kind, target| {
+            persist::apply_saved(&dir, current.power, current.mode, |kind, target| {
                 check_source(&board, current.power)?;
                 apply(&board, kind, target, |_| {}).map(|_| ())
             })
