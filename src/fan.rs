@@ -60,7 +60,7 @@ pub fn manual(fan: &Value) -> Option<[u64; 2]> {
 }
 
 fn send(
-    sdk: &mut impl Acer,
+    hw: &mut impl Acer,
     current: &Value,
     layout: &[Channel; 2],
     speeds: [u64; 2],
@@ -76,10 +76,10 @@ fn send(
     }
     let mut actual = current.clone();
     if manual(current) != Some(speeds) {
-        sdk.call("set-fan", json!({"mode":2, "custom_fan_data":rows}))?;
+        hw.call("set-fan", json!({"mode":2, "custom_fan_data":rows}))?;
         for ms in [500, 2500] {
             wait(Duration::from_millis(ms));
-            actual = sdk.get("fan")?;
+            actual = hw.get("fan")?;
             if manual(&actual) != Some(speeds) {
                 return Err("Acer did not confirm the custom speeds. Check fan status.".into());
             }
@@ -119,16 +119,16 @@ pub fn parse_saved(value: &str) -> AppResult<[u64; 2]> {
     Ok([parse(cpu).ok_or(bad)?, parse(gpu).ok_or(bad)?])
 }
 
-pub fn restore(sdk: &mut impl Acer, value: &str, wait: impl Fn(Duration)) -> AppResult<()> {
+pub fn restore(hw: &mut impl Acer, value: &str, wait: impl Fn(Duration)) -> AppResult<()> {
     let speeds = parse_saved(value)?;
-    let current = sdk.get("fan")?;
-    let layout = channels(&sdk.get("fans")?, &current)?;
-    send(sdk, &current, &layout, speeds, &wait)?;
+    let current = hw.get("fan")?;
+    let layout = channels(&hw.get("fans")?, &current)?;
+    send(hw, &current, &layout, speeds, &wait)?;
     Ok(())
 }
 
-fn readings(sdk: &mut impl Acer) -> AppResult<[u64; 2]> {
-    let data = control::rpm(sdk)?;
+fn readings(hw: &mut impl Acer) -> AppResult<[u64; 2]> {
+    let data = control::rpm(hw)?;
     let read = |name: &str| {
         data[name]
             .as_u64()
@@ -154,7 +154,7 @@ fn adjust(percent: u64, actual: u64, target: u64, fan: Channel) -> u64 {
 }
 
 pub fn tune(
-    sdk: &mut impl Acer,
+    hw: &mut impl Acer,
     rpm: [u64; 2],
     supply: &str,
     wait: impl Fn(Duration),
@@ -162,16 +162,16 @@ pub fn tune(
     for value in rpm {
         target(&value.to_string())?;
     }
-    let mut current = sdk.get("fan")?;
+    let mut current = hw.get("fan")?;
     if !matches!(number(&current["mode"]), Some(0..=2)) {
         return Err("Unknown fan mode. No change made.".into());
     }
-    let caps = sdk.get("fans")?;
+    let caps = hw.get("fans")?;
     let mut layout = channels(&caps, &current)?;
     if layout.iter().any(|c| c.max < FLOOR) {
         return Err("Unsupported fan range.".into());
     }
-    let mut measured = readings(sdk)?;
+    let mut measured = readings(hw)?;
     let original = manual(&current);
     let mut percentages = original.unwrap_or([60; 2]);
     for i in 0..2 {
@@ -195,14 +195,14 @@ pub fn tune(
         if manual(&current) == Some(percentages) {
             break;
         }
-        if control::power(&sdk.get("power")?)? != supply {
+        if control::power(&hw.get("power")?)? != supply {
             return Err("Power source changed. Check fan status.".into());
         }
-        if attempt != 0 && manual(&sdk.get("fan")?) != manual(&current) {
+        if attempt != 0 && manual(&hw.get("fan")?) != manual(&current) {
             return Err("External fan change detected. Tuning stopped.".into());
         }
-        current = send(sdk, &current, &layout, percentages, &wait)?;
-        measured = readings(sdk)?;
+        current = send(hw, &current, &layout, percentages, &wait)?;
+        measured = readings(hw)?;
         if attempt == 2 {
             break;
         }

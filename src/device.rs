@@ -1,12 +1,12 @@
 use crate::control::{Acer, AppResult};
-use crate::service::{self, Session};
+use crate::hardware::Session;
 use serde_json::{json, Value};
 use std::time::Duration;
 
 pub const KEYS: [&str; 3] = ["battery-limit", "backlight-timeout", "usb-charging"];
 
-fn read_timeout(sdk: &mut impl Acer) -> AppResult<bool> {
-    let v = sdk.get("backlight")?;
+fn read_timeout(hw: &mut impl Acer) -> AppResult<bool> {
+    let v = hw.get("backlight")?;
     if v == 1 || v == "1" || v == true {
         return Ok(true);
     }
@@ -16,18 +16,18 @@ fn read_timeout(sdk: &mut impl Acer) -> AppResult<bool> {
     Err("Unknown keyboard timeout state.".into())
 }
 
-pub(crate) fn keyboard(sdk: &mut impl Acer, op: &str, wait: impl Fn(Duration)) -> AppResult<Value> {
+pub(crate) fn keyboard(hw: &mut impl Acer, op: &str, wait: impl Fn(Duration)) -> AppResult<Value> {
     if !matches!(op, "on" | "off" | "status") {
         return Err("Invalid backlight action.".into());
     }
-    let mut enabled = read_timeout(sdk)?;
+    let mut enabled = read_timeout(hw)?;
     let wanted = op == "on";
     let changed = op != "status" && enabled != wanted;
     if changed {
-        sdk.call("set-backlight", json!(u8::from(wanted)))?;
+        hw.call("set-backlight", json!(u8::from(wanted)))?;
         for ms in [500, 2500] {
             wait(Duration::from_millis(ms));
-            enabled = read_timeout(sdk)?;
+            enabled = read_timeout(hw)?;
             if enabled != wanted {
                 return Err("Keyboard timeout change not confirmed by Acer.".into());
             }
@@ -46,28 +46,21 @@ pub fn execute(key: &str, op: &str) -> AppResult<Value> {
     if key == "backlight-timeout" {
         keyboard(&mut Session::open()?, op, std::thread::sleep)
     } else {
-        service::device_wmi(key, op)
+        Session::open()?.device(key, op)
     }
 }
 
 pub fn settings() -> Value {
     let mut rows = json!({});
-    let batch = service::wmi_settings();
-    for key in ["battery-limit", "usb-charging"] {
-        rows[key] = match &batch {
-            Ok(data)
-                if data[key]["setting"] == key
-                    && (data[key]["enabled"].is_boolean() || data[key]["error"].is_string()) =>
-            {
-                data[key].clone()
-            }
-            Ok(_) => json!({"setting":key, "error":"Invalid firmware state."}),
-            Err(error) => json!({"setting":key, "error":error}),
+    let mut session = Session::open();
+    for key in KEYS {
+        let result = match session.as_mut() {
+            Ok(hw) if key == "backlight-timeout" => keyboard(hw, "status", std::thread::sleep),
+            Ok(hw) => hw.device(key, "status"),
+            Err(e) => Err(e.clone()),
         };
+        rows[key] = result.unwrap_or_else(|error| json!({"setting":key,"error":error}));
     }
-    let key = "backlight-timeout";
-    rows[key] =
-        execute(key, "status").unwrap_or_else(|error| json!({"setting":key, "error":error}));
     rows
 }
 
