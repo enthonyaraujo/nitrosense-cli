@@ -66,7 +66,7 @@ fn behavior_word(mode: u64) -> AppResult<u64> {
 }
 
 pub struct Session {
-    profile: &'static model::Profile,
+    model: &'static str,
     wmi: Wmi,
     _lock: crate::power::Lock,
 }
@@ -86,12 +86,33 @@ impl Wmi {
 impl Session {
     pub fn open() -> AppResult<Self> {
         let profile = model::require_profile()?;
+        Self::connect(profile.model, profile.instance)
+    }
+    fn connect(model: &'static str, instance: &str) -> AppResult<Self> {
         let lock = crate::power::Lock::hardware()?;
         Ok(Self {
-            profile,
-            wmi: Wmi::open(profile.instance)?,
+            model,
+            wmi: Wmi::open(instance)?,
             _lock: lock,
         })
+    }
+    pub fn reset_managed() -> AppResult<()> {
+        // Reset clocks before connecting to WMI. CIM and firmware telemetry
+        // can be temporarily unavailable on resume and during AC loss.
+        let name = model::basic_model()
+            .or_else(|| model::require_profile().ok().map(|p| p.model))
+            .ok_or("Cannot identify the GPU platform during recovery.")?;
+        let lock = crate::power::Lock::hardware()?;
+        if !crate::power::owns_offset() {
+            return Ok(());
+        }
+        let reset = Gpu::open(name).and_then(|gpu| gpu.performance(false));
+        let session = Self {
+            model: name,
+            wmi: Wmi::open(v15::INSTANCE)?,
+            _lock: lock,
+        };
+        session.finish_reset(reset)
     }
     fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
         self.wmi.gaming(method, arg)
@@ -172,19 +193,20 @@ impl Session {
         let before = self.mode()?;
         let owned = crate::power::owns_offset();
         let gpu = if before == 4 || target == 4 || owned {
-            Some(Gpu::open(self.profile)?)
+            Some(Gpu::open(self.model)?)
         } else {
             None
         };
         if let Some(gpu) = &gpu {
-            match gpu.mhz()? {
-                0 => (),
-                100 if before == 4 || owned => {
-                    if target != 4 {
-                        gpu.performance(false)?
-                    }
+            if target == 4 {
+                gpu.preflight()?;
+                if !owned && !gpu.sample()?.matches(false) {
+                    return Err("Existing GPU offsets are not owned by this monitor.".into());
                 }
-                _ => return Err("Existing GPU offset does not match this profile.".into()),
+            } else if owned {
+                gpu.performance(false)?;
+            } else if !gpu.sample()?.matches(false) {
+                return Err("Exit the external overclock before switching modes.".into());
             }
         }
         if target != 4 && owned {
@@ -202,15 +224,15 @@ impl Session {
                 return Err("Mode or power source changed.".into());
             }
             if target == 4 {
-                if !crate::power::running() {
+                if !crate::power::supports_v15() {
                     return Err("Power monitor stopped.".into());
                 }
                 crate::power::mark_offset(true)?;
-                gpu.as_ref()
-                    .ok_or("Missing NVIDIA device.")?
-                    .performance(true)?;
-                if supply()? != "ac" {
-                    return Err("Power changed during GPU adjustment.".into());
+                let device = gpu.as_ref().ok_or("Missing NVIDIA device.")?;
+                device.performance(true)?;
+                if supply()? != "ac" || !crate::power::supports_v15() {
+                    device.performance(false)?;
+                    return Err("Power or monitor changed during GPU adjustment.".into());
                 }
             }
             Ok(())
@@ -229,10 +251,13 @@ impl Session {
     }
     pub fn leave_performance(&self) -> AppResult<()> {
         let reset = if crate::power::owns_offset() {
-            Gpu::open(self.profile).and_then(|gpu| gpu.performance(false))
+            Gpu::open(self.model).and_then(|gpu| gpu.performance(false))
         } else {
             Ok(())
         };
+        self.finish_reset(reset)
+    }
+    fn finish_reset(&self, reset: AppResult<()>) -> AppResult<()> {
         if self.mode()? == 4 {
             self.set_mode(1)?;
         }
@@ -256,16 +281,26 @@ impl Acer for Session {
         if !control::available(supply()?, code) {
             return Err("Mode unavailable on this power source.".into());
         }
-        crate::power::ensure()?;
-        if code == 4 && self.mode()? == 4 && Gpu::open(self.profile)?.mhz()? == 100 {
-            crate::power::mark_offset(true)?;
-        } else if code != 4 && crate::power::owns_offset() && self.mode()? == code {
+        if code == 4 {
+            let gpu = Gpu::open(self.model)?;
+            gpu.preflight()?;
+            crate::power::ensure()?;
+            if !crate::power::supports_v15() {
+                return Err("Stop the older power monitor before applying Performance.".into());
+            }
+            if !crate::power::owns_offset() && !gpu.sample()?.matches(false) {
+                return Err("Existing GPU offsets are not owned by this monitor.".into());
+            }
+        } else if model::basic_model().is_none() {
+            crate::power::ensure()?;
+        }
+        if code != 4 && crate::power::owns_offset() && self.mode()? == code {
             self.leave_performance()?;
         }
         Ok(())
     }
-    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
-        Gpu::open(self.profile)?.mhz().map(Some)
+    fn gpu_offset(&mut self) -> AppResult<Option<control::Clocks>> {
+        Gpu::open(self.model)?.sample().map(Some)
     }
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
         Ok(match op{

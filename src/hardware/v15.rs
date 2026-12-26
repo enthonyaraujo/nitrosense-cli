@@ -1,4 +1,4 @@
-// Restricted V15 backend. Never starts a worker, loads NVML or writes preferences.
+// Restricted V15 backend. Only Performance needs NVML and the power monitor.
 use super::{behavior_word, model, supply, Input, Wmi};
 use crate::control::{self, AppResult, Setting};
 use serde_json::{json, Value};
@@ -148,7 +148,9 @@ fn apply(
     )
 }
 
-fn with_device(op: impl FnOnce(&Wmi, &Value) -> AppResult<Value>) -> AppResult<Value> {
+fn with_device(
+    op: impl FnOnce(&mut super::Session, &Value) -> AppResult<Value>,
+) -> AppResult<Value> {
     let report = model::detect()?;
     if report["v15"]["metadataMatch"] != true {
         return Err(format!(
@@ -158,22 +160,39 @@ fn with_device(op: impl FnOnce(&Wmi, &Value) -> AppResult<Value>) -> AppResult<V
                 .unwrap_or("unsupported system")
         ));
     }
-    let _lock = crate::power::Lock::hardware()?;
-    let mut result = op(&Wmi::open(INSTANCE)?, &report)?;
+    let name = model::basic_model()
+        .or_else(|| model::require_profile().ok().map(|p| p.model))
+        .ok_or("V15 identity unavailable.")?;
+    if report["systemProductName"] != name {
+        return Err("V15 identity changed.".into());
+    }
+    let mut session = super::Session::connect(name, INSTANCE)?;
+    let mut result = op(&mut session, &report)?;
     result["model"] = report["systemProductName"].clone();
     result["bios"] = report["bios"].clone();
     Ok(result)
 }
 
 pub fn check() -> AppResult<Value> {
-    with_device(|hw, report| {
-        let state = State::read(hw)?;
+    with_device(|session, report| {
+        let state = State::read(&session.wmi)?;
         let mut result = state.status();
+        result["performanceTarget"] = report["performanceTarget"].clone();
+        let probe = super::Gpu::open(session.model).and_then(|gpu| {
+            if report["performanceTarget"]["pci"] != gpu.pci {
+                return Err("NVML and Windows disagree about the GPU.".into());
+            }
+            gpu.sample()?.attach(&mut result);
+            gpu.preflight()
+        });
+        if let Err(e) = &probe {
+            result["gpuError"] = json!(e);
+        }
         result["controlProfile"] = report["access"].clone();
         result["basicModes"] = json!(control::MODES
             .iter()
             .filter_map(|&(code, name)| {
-                (state.mode != 4 && code != 4 && control::available(state.power, code))
+                ((code != 4 || probe.is_ok()) && control::available(state.power, code))
                     .then_some(name)
             })
             .collect::<Vec<_>>());
@@ -183,11 +202,25 @@ pub fn check() -> AppResult<Value> {
 }
 
 pub fn change(kind: Setting, target: &str) -> AppResult<Value> {
-    with_device(|hw, report| {
+    with_device(|session, report| {
         if report["access"] != "v15-basic" {
             return Err("Use the verified control profile on this device.".into());
         }
-        apply(hw, kind, target, thread::sleep)
+        if kind == Setting::Mode {
+            let state = State::read(&session.wmi)?;
+            if target == "performance" || state.mode == 4 || crate::power::owns_offset() {
+                if target == "performance"
+                    && report["performanceTarget"]["pci"] != super::Gpu::open(session.model)?.pci
+                {
+                    return Err("NVML and Windows disagree about the GPU.".into());
+                }
+                let mut result = control::change(session, kind, target, thread::sleep)?;
+                result["persistent"] = json!(false);
+                result["access"] = json!("v15-basic");
+                return Ok(result);
+            }
+        }
+        apply(&session.wmi, kind, target, thread::sleep)
     })
 }
 

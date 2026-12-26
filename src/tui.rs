@@ -36,7 +36,6 @@ const OPTIONS: [(Setting, &str); 6] = [
     (Setting::Fan, "max"),
 ];
 const CUSTOM: usize = OPTIONS.len();
-const BASIC: [(Setting, &str); 5] = [OPTIONS[0], OPTIONS[1], OPTIONS[3], OPTIONS[4], OPTIONS[5]];
 
 fn slider(target: u64) -> String {
     let pos = target / fan::STEP;
@@ -118,7 +117,7 @@ fn gpu_hint(state: &Value) -> String {
         return String::new();
     }
     match state["gpuOffsetMHz"].as_i64() {
-        Some(offset) => format!("GPU P0: {offset:+} MHz"),
+        Some(_) => crate::clock_text(state),
         None => "GPU P0: reading unavailable".into(),
     }
 }
@@ -132,9 +131,7 @@ impl Dashboard {
             "V15 basic controls. Changes are not saved." => {
                 "Controles básicos V15. Alterações sem persistência."
             }
-            "Up/Down or 1-5  Select     Enter  Apply     R  Refresh" => {
-                "↑/↓ ou 1-5  Selecionar    Enter  Aplicar    R  Atualizar"
-            }
+
             "W  Firmware   L  Language   Q  Quit" => "W  Firmware   L  Idioma   Q  Sair",
             "quiet" => "silencioso",
             "balanced" => "equilibrado",
@@ -290,7 +287,7 @@ impl Dashboard {
         let count = if self.device_page {
             device::KEYS.len() * 2
         } else if self.basic {
-            BASIC.len()
+            OPTIONS.len()
         } else {
             CUSTOM + 2
         };
@@ -420,7 +417,7 @@ impl Dashboard {
             if self.state["access"] != "v15-basic" {
                 return Err("Some readings unavailable. Press R to retry.".into());
             }
-            let (kind, target) = BASIC[self.selected];
+            let (kind, target) = OPTIONS[self.selected];
             let result = crate::v15::change(kind, target);
             self.state = Value::Null;
             self.speeds = Value::Null;
@@ -625,11 +622,7 @@ impl Dashboard {
             )?;
             row(5, MUTED, "    PERFORMANCE MODE")?;
             row(10, MUTED, "    FAN CONTROL")?;
-            let options = if self.basic {
-                BASIC.as_slice()
-            } else {
-                OPTIONS.as_slice()
-            };
+            let options = OPTIONS.as_slice();
             for (i, (kind, name)) in options.iter().enumerate() {
                 let selected = i == self.selected;
                 let active = label(s, kind.key()) == *name;
@@ -698,7 +691,7 @@ impl Dashboard {
             row(
                 17,
                 MUTED,
-                if self.basic {
+                if self.basic && gpu.is_empty() {
                     "V15 basic controls. Changes are not saved."
                 } else if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
@@ -710,7 +703,7 @@ impl Dashboard {
                 18,
                 Color::White,
                 if self.basic {
-                    "Up/Down or 1-5  Select     Enter  Apply     R  Refresh"
+                    "Up/Down or 1-6  Select     Enter  Apply     R  Refresh"
                 } else {
                     "Up/Down or 1-8  Select     Enter  Apply     R  Refresh"
                 },
@@ -878,18 +871,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn basic_dashboard_has_no_custom_fan_performance_or_device_page() {
+    fn basic_dashboard_includes_performance_but_no_custom_fan_or_device_page() {
         let mut ui = Dashboard {
             basic: true,
             ..Default::default()
         };
         ui.navigate(KeyCode::Up);
-        assert_eq!(BASIC[ui.selected], (Setting::Fan, "max"));
+        assert_eq!(OPTIONS[ui.selected], (Setting::Fan, "max"));
         ui.navigate(KeyCode::Char('7'));
         assert!(!ui.custom_selected());
         ui.switch_page();
         assert!(!ui.device_page);
-        assert!(!BASIC.contains(&(Setting::Mode, "performance")));
+        assert!(OPTIONS.contains(&(Setting::Mode, "performance")));
         assert!(ui.apply().is_err());
     }
 
@@ -900,6 +893,9 @@ mod tests {
                 let mut state = json!({"mode":mode,"power":power,"gpuOffsetMHz":100});
                 if mode == "performance" && power == "ac" {
                     assert_eq!(gpu_hint(&state), "GPU P0: +100 MHz");
+                    state["gpuMemoryOffsetMHz"] = json!(200);
+                    assert_eq!(gpu_hint(&state), "GPU P0: +100 MHz  |  VRAM P0: +200 MHz");
+                    state["gpuMemoryOffsetMHz"] = Value::Null;
                     state["gpuOffsetMHz"] = json!(0);
                     assert_eq!(gpu_hint(&state), "GPU P0: +0 MHz");
                     state["gpuOffsetMHz"] = Value::Null;

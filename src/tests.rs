@@ -28,8 +28,14 @@ impl Acer for Device {
         self.state["recovered"] = json!(true);
         Ok(())
     }
-    fn gpu_offset(&mut self) -> AppResult<Option<i64>> {
-        Ok(self.state["gpuOffsetMHz"].as_i64())
+    fn gpu_offset(&mut self) -> AppResult<Option<control::Clocks>> {
+        Ok(self.state["gpuOffsetMHz"]
+            .as_i64()
+            .map(|n| control::Clocks {
+                core: n as i32,
+                memory: self.state["gpuMemoryOffsetMHz"].as_i64().map(|n| n as i32),
+                target: self.state["gpuMemoryTargetMHz"].as_i64().unwrap_or(0) as i32,
+            }))
     }
 
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
@@ -270,6 +276,18 @@ fn performance_rejects_unexpected_offsets_and_battery() {
     dev.state["gpuOffsetMHz"] = json!(0);
     assert!(control::change(&mut dev, Setting::Mode, "performance", |_| {}).is_err());
     assert!(dev.writes.is_empty());
+}
+
+#[test]
+fn memory_mismatch_cancels_performance_even_when_core_is_correct() {
+    let mut dev = Device::new();
+    dev.state["mode"] = json!(1);
+    dev.state["gpuOffsetMHz"] = json!(0);
+    dev.state["simulateGpu"] = json!(true);
+    dev.state["gpuMemoryTargetMHz"] = json!(200);
+    dev.state["gpuMemoryOffsetMHz"] = json!(0);
+    assert!(control::change(&mut dev, Setting::Mode, "performance", |_| {}).is_err());
+    assert_eq!(dev.state["recovered"], true);
 }
 
 #[test]

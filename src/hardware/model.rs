@@ -9,7 +9,6 @@ pub struct Profile {
     board: &'static str,
     bios: &'static str,
     pub instance: &'static str,
-    pub gpu: (u32, u32),
 }
 
 // Only profiles validated against this backend's complete command set belong here.
@@ -18,7 +17,6 @@ const PROFILES: &[Profile] = &[Profile {
     board: "Sportage_RTH",
     bios: "V1.60",
     instance: r"ACPI\PNP0C14\APGe_0",
-    gpu: (0x25ac10de, 0x171e1025),
 }];
 
 struct Identity {
@@ -53,36 +51,53 @@ pub fn require_profile() -> AppResult<&'static Profile> {
         "This operation requires a fully verified profile. Run 'nitrosense detect' to check access.".into())
 }
 
-// GPU IDs from the four Acer 5.1.385 INIs identify the platform only.
-// These entries cannot create a Profile or authorize NVML writes.
+// NitroSense 5.1.385, AgentService/driver/Nitro ANV15-*.ini.
+// All listed graphics deltas are +100 MHz. Memory varies even for one DEV.
 struct Platform {
     name: &'static str,
     subsystem: &'static str,
-    devices: &'static [&'static str],
+    devices: &'static [(&'static str, i32)],
 }
 
 const V15: &[Platform] = &[
     Platform {
         name: "Nitro ANV15-41",
         subsystem: "17581025",
-        devices: &["28A0", "28A1", "25AC", "25AD"],
+        devices: &[("28A0", 200), ("28A1", 200), ("25AC", 0), ("25AD", 200)],
     },
     Platform {
         name: "Nitro ANV15-42",
         subsystem: "18551025",
-        devices: &["28A1", "25AC"],
+        devices: &[("28A1", 0), ("25AC", 0)],
     },
     Platform {
         name: "Nitro ANV15-51",
         subsystem: "171E1025",
-        devices: &["25AC", "25AD", "28A1"],
+        devices: &[("25AC", 0), ("25AD", 200), ("28A1", 200)],
     },
     Platform {
         name: "Nitro ANV15-52",
         subsystem: "18541025",
-        devices: &["25AC", "25AD", "28A1"],
+        devices: &[("25AC", 0), ("25AD", 200), ("28A1", 200)],
     },
 ];
+
+pub(super) fn memory_target(model: &str, pci: &str) -> Option<i32> {
+    let p = V15.iter().find(|p| p.name == model)?;
+    p.devices.iter().find_map(|(dev, delta)| {
+        (pci == format!(r"PCI\VEN_10DE&DEV_{dev}&SUBSYS_{}", p.subsystem)).then_some(*delta)
+    })
+}
+
+fn single_nvidia(report: &Value) -> Option<&str> {
+    let mut ids = report["displayHardwareIds"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| s.starts_with(r"PCI\VEN_10DE&"));
+    let first = ids.next()?;
+    ids.next().is_none().then_some(first)
+}
 
 fn candidate(id: &Identity) -> Option<&'static Platform> {
     let revision = id.bios.strip_prefix('V')?;
@@ -117,20 +132,8 @@ fn v15_check(report: &Value, id: &Identity) -> Result<(), &'static str> {
     {
         return Err("inconsistent or missing CIM identity");
     }
-    let ids = report["displayHardwareIds"]
-        .as_array()
-        .ok_or("missing PCI inventory")?;
-    let mut gpu = ids
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|s| s.starts_with(r"PCI\VEN_10DE&"));
-    let found = gpu.next().ok_or("missing NVIDIA GPU")?;
-    if gpu.next().is_some()
-        || !platform
-            .devices
-            .iter()
-            .any(|dev| found == format!(r"PCI\VEN_10DE&DEV_{dev}&SUBSYS_{}", platform.subsystem))
-    {
+    let found = single_nvidia(report).ok_or("expected one NVIDIA GPU")?;
+    if memory_target(platform.name, found).is_none() {
         return Err("unrecognized NVIDIA device or subsystem");
     }
     let agent = report["agentHardwareIds"]
@@ -285,21 +288,20 @@ fn classify(mut report: Value, id: Option<&Identity>) -> Value {
         "inventory-only"
     });
     report["reason"] = json!(reason);
-    report["gpuPciMatch"] = json!(profile.and_then(|p| {
-        let devices = report["displayHardwareIds"].as_array()?;
-        let mut nvidia = devices
+    let plan = id.and_then(candidate).and_then(|p| {
+        let pci = single_nvidia(&report)?;
+        let ram = memory_target(p.name, pci)?;
+        Some(json!({"pci":pci,"coreMHz":100,"memoryMHz":ram,
+            "iniKey":if p.name.starts_with("Nitro ANV15-5") {"Extreme"}else{"Performance"}}))
+    });
+    report["gpuPciMatch"] = json!(id.and_then(candidate).and_then(|_| {
+        report["displayHardwareIds"]
+            .as_array()?
             .iter()
-            .filter_map(Value::as_str)
-            .filter(|s| s.starts_with(r"PCI\VEN_10DE&"));
-        let first = nvidia.next()?;
-        let expected = format!(
-            r"PCI\VEN_{:04X}&DEV_{:04X}&SUBSYS_{:08X}",
-            p.gpu.0 & 0xffff,
-            p.gpu.0 >> 16,
-            p.gpu.1
-        );
-        Some(first == expected && nvidia.next().is_none())
+            .any(|v| v.as_str().is_some_and(|s| s.starts_with(r"PCI\VEN_10DE&")))
+            .then_some(plan.is_some())
     }));
+    report["performanceTarget"] = json!(plan);
     for &(feature, class, expected) in METHODS {
         report["interfaceEvidence"][feature] = json!(evidence(&report, class, expected));
     }
@@ -363,6 +365,12 @@ pub fn describe(report: &Value, pt: bool) -> String {
         },
     ];
     let catalog = &report["catalog"];
+    if let Some(ram) = report["performanceTarget"]["memoryMHz"].as_i64() {
+        lines.push(format!(
+            "{}  GPU +100 MHz  |  VRAM {ram:+} MHz",
+            tr("Acer target on AC", "Meta Acer na tomada")
+        ));
+    }
     if let Some(reason) = report["v15"]["blockedBy"].as_str() {
         lines.push(format!("V15 — {reason}"));
     }
@@ -457,6 +465,31 @@ mod tests {
     }
 
     #[test]
+    fn memory_depends_on_both_device_and_subsystem() {
+        let mut counts = [0; 2];
+        for (suffix, sub, zero, boost) in [
+            ("41", "1758", vec!["25AC"], vec!["25AD", "28A0", "28A1"]),
+            ("42", "1855", vec!["25AC", "28A1"], vec![]),
+            ("51", "171E", vec!["25AC"], vec!["25AD", "28A1"]),
+            ("52", "1854", vec!["25AC"], vec!["25AD", "28A1"]),
+        ] {
+            let name = format!("Nitro ANV15-{suffix}");
+            for (dev, value) in zero
+                .iter()
+                .map(|d| (d, 0))
+                .chain(boost.iter().map(|d| (d, 200)))
+            {
+                let pci = format!(r"PCI\VEN_10DE&DEV_{dev}&SUBSYS_{sub}1025");
+                assert_eq!(memory_target(&name, &pci), Some(value));
+                assert_eq!(memory_target(&name, &pci.replace("10DE", "8086")), None);
+                assert_eq!(memory_target("Nitro ANV16-51", &pci), None);
+                counts[usize::from(value == 200)] += 1;
+            }
+        }
+        assert_eq!(counts, [5, 7]);
+    }
+
+    #[test]
     fn v15_metadata_matches_twelve_pci_combinations_without_granting_full_access() {
         let mut count = 0;
         for platform in V15 {
@@ -466,7 +499,7 @@ mod tests {
                 ..local()
             };
             assert!(id.profile().is_none());
-            for dev in platform.devices {
+            for (dev, _) in platform.devices {
                 let methods = METHODS
                     .iter()
                     .filter(|(_, class, _)| *class == GAMING)

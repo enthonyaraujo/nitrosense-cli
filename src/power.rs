@@ -23,6 +23,7 @@ const CALLBACK: u32 = 2;
 const READY: &str = r"Local\NitroSenseCLI.Native.Ready";
 const STOP: &str = r"Local\NitroSenseCLI.Native.Stop";
 const OWNED: &str = r"Local\NitroSenseCLI.Native.P0";
+const V15: &str = r"Local\NitroSenseCLI.Native.V15.P0Memory";
 const BUSY: &str = r"Local\NitroSenseCLI.Native.Hardware";
 
 #[repr(C)]
@@ -137,6 +138,11 @@ pub fn running() -> bool {
 pub fn owns_offset() -> bool {
     Handle::event(OWNED).is_ok_and(|h| h.signaled())
 }
+pub fn supports_v15() -> bool {
+    running()
+        && Handle::new(unsafe { OpenEventW(0x100000, 0, wide(V15).as_ptr()) })
+            .is_ok_and(|h| h.signaled())
+}
 pub fn mark_offset(value: bool) -> AppResult<()> {
     Handle::event(OWNED)?.signal(value)
 }
@@ -190,7 +196,11 @@ pub fn ensure() -> AppResult<()> {
 pub fn command(op: &str) -> AppResult<Value> {
     match op {
         "start" => {
-            hardware::Session::open()?.mode()?;
+            if hardware::model::basic_model().is_some() {
+                hardware::v15::check()?;
+            } else {
+                hardware::Session::open()?.mode()?;
+            }
             ensure()?;
         }
         "stop" if running() => {
@@ -223,6 +233,8 @@ pub fn worker() -> AppResult<()> {
     let stop = Handle::event(STOP)?;
     stop.signal(false)?;
     let _owned = Handle::event(OWNED)?;
+    let v15 = Handle::event(V15)?;
+    let basic = hardware::model::basic_model().is_some();
     let change = Handle::event("")?;
     let resume = Handle::event("")?;
     let ac = Subscription {
@@ -248,12 +260,13 @@ pub fn worker() -> AppResult<()> {
     }
     let events = [stop.0, change.0, resume.0];
     let result = (|| {
+        v15.signal(true)?;
         ready.signal(true)?;
         loop {
             let event = unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, u32::MAX) };
             if event == 0 {
                 if owns_offset() {
-                    let result = hardware::Session::open().and_then(|s| s.leave_performance());
+                    let result = hardware::Session::reset_managed();
                     if let Err(e) = result {
                         persist::log_event(&format!("GPU reset failed: {e}"));
                         stop.signal(false)?;
@@ -272,11 +285,25 @@ pub fn worker() -> AppResult<()> {
                 thread::sleep(Duration::from_millis(500));
                 hardware::supply()
             });
-            if event == 1 && next.as_ref().is_ok_and(|v| *v == source) {
+            if event == 1
+                && next.as_ref().is_ok_and(|v| *v == source)
+                && !(source == "battery" && owns_offset())
+            {
                 continue;
             }
             if let Ok(value) = &next {
                 source = *value
+            }
+            if owns_offset() && ((basic && event == 2) || next.as_deref() != Ok("ac")) {
+                if let Err(e) = hardware::Session::reset_managed() {
+                    persist::log_event(&format!("GPU recovery failed: {e}"));
+                    continue;
+                }
+                persist::log_event("Performance cleared.");
+            }
+            if basic {
+                // Never reapply clocks or preferences on experimental platforms.
+                continue;
             }
             let result = persist::transition();
             persist::log_event(&result.unwrap_or_else(|e| format!("Failed: {e}")));
@@ -286,6 +313,7 @@ pub fn worker() -> AppResult<()> {
         PowerSettingUnregisterNotification(reg);
         PowerUnregisterSuspendResumeNotification(wake_reg);
     }
+    v15.signal(false)?;
     ready.signal(false)?;
     result
 }

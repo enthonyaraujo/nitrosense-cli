@@ -106,22 +106,35 @@ fn temperature(state: &Value, key: &str) -> String {
         .map_or("--".into(), |v| format!("{v} °C"))
 }
 
+fn clock_text(v: &Value) -> String {
+    let Some(core) = v["gpuOffsetMHz"].as_i64() else {
+        return String::new();
+    };
+    let mut text = format!("GPU P0: {core:+} MHz");
+    if let Some(ram) = v["gpuMemoryOffsetMHz"].as_i64() {
+        text.push_str(&format!("  |  VRAM P0: {ram:+} MHz"));
+    }
+    text
+}
+
 fn render(action: &Action, v: &Value) -> String {
     match action {
         Action::Detect => model::describe(v, persist::portuguese()),
         Action::V15Check => format!(
-            "{}  |  BIOS {}  |  V15 check passed (read only)\n{}\nCPU {}  |  GPU {}",
+            "{}  |  BIOS {}  |  V15 firmware check (read only)\n{}\nCPU {}  |  GPU {}\nAcer target on AC: GPU +{} MHz, VRAM +{} MHz{}",
             label(v, "model"),
             label(v, "bios"),
             render(&Action::Status, v),
             speed(&v["rpm"], "cpu"),
-            speed(&v["rpm"], "gpu")
+            speed(&v["rpm"], "gpu"),
+            v["performanceTarget"]["coreMHz"],v["performanceTarget"]["memoryMHz"],
+            v["gpuError"].as_str().map(|e|format!("\nGPU check: {e}")).unwrap_or_default()
         ),
         Action::Models => model::list_text(v),
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
         Action::Status => format!(
-            "{}  |  {}\nMode    {}\nFans    {}\nCPU     {}  |  GPU  {}",
+            "{}  |  {}\nMode    {}\nFans    {}\nCPU     {}  |  GPU  {}{}",
             label(v, "service"),
             label(v, "power").to_uppercase(),
             label(v, "mode"),
@@ -129,7 +142,8 @@ fn render(action: &Action, v: &Value) -> String {
                 .as_str()
                 .unwrap_or_else(|| label(v, "fan")),
             temperature(v, "cpu"),
-            temperature(v, "gpu")
+            temperature(v, "gpu"),
+            if v["gpuOffsetMHz"].is_number(){format!("\n{}",clock_text(v))}else{String::new()}
         ),
         Action::Hardware => format!("Firmware    {} ({})", label(v, "mode"), label(v, "code")),
         Action::Device(..) => device::describe(v),
@@ -169,7 +183,7 @@ fn render(action: &Action, v: &Value) -> String {
         Action::DirectMode(_) => {
             let gpu = v["gpuOffsetMHz"]
                 .as_i64()
-                .map(|n| format!(" | GPU P0 {n:+} MHz"))
+                .map(|_| format!(" | {}",clock_text(v)))
                 .unwrap_or_default();
             format!(
                 "WMI mode {}{gpu} | Preferences unchanged.",
@@ -193,10 +207,10 @@ fn render(action: &Action, v: &Value) -> String {
             };
             let gpu = v["gpuOffsetMHz"]
                 .as_i64()
-                .map(|n| format!(" GPU P0 {n:+} MHz."))
+                .map(|_| format!(" {}.",clock_text(v)))
                 .unwrap_or_default();
             if v["persistent"] == false {
-                return format!("{message} Current session only.");
+                return format!("{message}{gpu} Current session only.");
             }
             format!("{message}{gpu} Saved for {}.", label(v, "savedFor"))
         }
@@ -280,7 +294,9 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
 fn main() -> ExitCode {
     let mut argv: Vec<_> = std::env::args().skip(1).collect();
     if argv == ["--power-worker"] {
-        return if model::require_profile().is_ok() && power::worker().is_ok() {
+        return if (model::require_profile().is_ok() || model::basic_model().is_some())
+            && power::worker().is_ok()
+        {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
