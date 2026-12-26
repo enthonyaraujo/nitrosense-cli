@@ -9,7 +9,7 @@ Control an Acer Nitro ANV15-51 from a Windows terminal. Version 0.3.0 uses Rust 
 - Windows x64 and **Nitro ANV15-51 with BIOS V1.60**. The CLI rejects other model and BIOS combinations.
 - Performance mode requires the NVIDIA driver with NVML and the verified RTX 3050 Laptop 6 GB (PCI 25AC, subsystem 171E1025).
 - Run `dist\NitroSense-CLI-Setup.exe` or use `dist\nitrosense.exe` directly. Use an administrator terminal for hardware commands. The dashboard and login shortcut may request Windows administrator approval.
-- Per-user installation keeps the existing `%APPDATA%\npm\nitrosense.exe` path for compatibility. Close the dashboard and run `nitrosense power stop` before upgrading or uninstalling. Removal keeps saved preferences.
+- Per-user installation keeps the existing `%APPDATA%\npm\nitrosense.exe` path for compatibility. Close the dashboard before upgrading or uninstalling. Setup stops the power monitor automatically and restarts it after an upgrade if it was running. Removal keeps saved preferences.
 - When available, a summary of the Acer scenarios is imported once into `%LOCALAPPDATA%\NitroSense-CLI\preferences\profiles.json`. Portable users should run `nitrosense profiles` before removing the Acer app. The active scenario is a snapshot. Use `status` for live settings.
 
 ## Usage

@@ -52,4 +52,4 @@ Press 7 (CPU) or 8 (GPU), adjust with Left/Right, then Enter to apply both.
 Omit on/off or use status to read a device setting.
 Only mode and fan preferences are restored at sign-in.
 Mode and fan changes start a Windows power event monitor.
-Run power stop before replacing the executable.
+Setup stops the monitor automatically. Run power stop before manual replacement.
