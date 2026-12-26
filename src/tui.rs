@@ -69,9 +69,9 @@ fn read_page(devices: bool) -> AppResult<Snapshot> {
     if devices {
         return Ok(Snapshot::Settings(device::settings()));
     }
-    let mut sdk = Session::open()?;
-    let state = control::status(&mut sdk)?;
-    let speeds = control::rpm(&mut sdk).unwrap_or_default();
+    let mut hw = Session::open()?;
+    let state = control::status(&mut hw)?;
+    let speeds = control::rpm(&mut hw).unwrap_or_default();
     Ok(Snapshot::Performance(state, speeds))
 }
 
@@ -159,9 +159,7 @@ impl Dashboard {
             "Left/Right  +/-1000 RPM target     Enter  Apply both" => {
                 "←/→  Ajustar em 1000 RPM    Enter  Aplicar ambos"
             }
-            "Opening NitroSense can restore the saved scenario." => {
-                "Abrir o NitroSense pode restaurar o cenário salvo."
-            }
+            "Performance on AC: GPU P0 +100 MHz." => "Desempenho na tomada: GPU P0 +100 MHz.",
             "Refreshing readings..." => "Atualizando leituras...",
             "Reading device..." => "Lendo dispositivo...",
             "Some readings unavailable. Press R to retry." => {
@@ -173,7 +171,7 @@ impl Dashboard {
             "Device reader stopped." => "A leitura do dispositivo foi interrompida.",
             "Some settings could not be read." => "Não foi possível ler algumas configurações.",
             "Device settings updated." => "Configurações atualizadas.",
-            "Service snapshot updated." => "Leituras do serviço atualizadas.",
+            "Hardware readings updated." => "Leituras do hardware atualizadas.",
             "Reading firmware..." => "Lendo firmware...",
             "Tuning fans... up to 3 checks of 3 seconds each." => {
                 "Ajustando ventoinhas... até 3 verificações de 3 s."
@@ -183,7 +181,6 @@ impl Dashboard {
             "WMI unavailable." => "WMI indisponível.",
             "ac" => "tomada",
             "Fan speeds unavailable." => "Rotações indisponíveis.",
-            "Acer SDK bridge disconnected." => "Conexão com o SDK da Acer perdida.",
             "Device query failed." => "Falha ao consultar o dispositivo.",
             "Invalid firmware state." => "Estado do firmware inválido.",
             "Missing fan control data. No change made." => {
@@ -199,10 +196,6 @@ impl Dashboard {
             return text.into();
         }
         for (prefix, translated) in [
-            (
-                "AcerAgentService unavailable",
-                "AcerAgentService indisponível",
-            ),
             ("Near target", "Próximo do alvo"),
             ("Off target", "Fora do alvo"),
             ("mode ", "Modo "),
@@ -216,7 +209,7 @@ impl Dashboard {
         ] {
             if let Some(rest) = text.strip_prefix(prefix) {
                 let mut result = format!("{translated}{rest}")
-                    .replace("Confirmed by Acer after 3 s.", "Confirmado em 3 s.")
+                    .replace("Verified after 3 s.", "Confirmado em 3 s.")
                     .replace(" is already ", " já está em ")
                     .replace("Saved for ac.", "Salvo para tomada.")
                     .replace("Saved for battery.", "Salvo para bateria.")
@@ -293,7 +286,7 @@ impl Dashboard {
                 };
                 self.targets = Some(targets);
             }
-            _ => return,
+            _ => (),
         }
     }
 
@@ -353,7 +346,7 @@ impl Dashboard {
                 self.state = state;
                 self.speeds = speeds;
                 self.firmware.clear();
-                Ok("Service snapshot updated.".into())
+                Ok("Hardware readings updated.".into())
             }
             Err(error) => {
                 if devices {
@@ -381,7 +374,6 @@ impl Dashboard {
                 .is_some_and(JoinHandle::is_finished)
             {
                 self.finish(devices);
-                // Warm the other tab once, after the initial SDK process has closed.
                 if !devices && self.pages[1].updated.is_none() && self.pages[1].task.is_none() {
                     self.request(true, false);
                 }
@@ -402,23 +394,23 @@ impl Dashboard {
             };
             return response.map(|v| device::describe(&v));
         }
-        let mut sdk = Session::open()?;
+        let mut hw = Session::open()?;
         let (action, result) = if self.custom_selected() {
             let target = self.fan_targets();
             self.targets = Some(target);
             (
                 Action::Custom(target),
-                crate::persist::custom(&mut sdk, target),
+                crate::persist::custom(&mut hw, target),
             )
         } else {
             let (kind, target) = OPTIONS[self.selected];
             (
                 Action::Change(kind, target.into()),
-                crate::persist::remember(&mut sdk, kind, target),
+                crate::persist::remember(&mut hw, kind, target),
             )
         };
-        self.state = control::status(&mut sdk).unwrap_or_default();
-        self.speeds = control::rpm(&mut sdk).unwrap_or_default();
+        self.state = control::status(&mut hw).unwrap_or_default();
+        self.speeds = control::rpm(&mut hw).unwrap_or_default();
         self.firmware.clear();
         Ok(render(&action, &result?))
     }
@@ -567,6 +559,15 @@ impl Dashboard {
                     }
                 ),
             )?;
+            row(
+                4,
+                MUTED,
+                &format!(
+                    "CPU    {:<12} GPU   {:<14} ACPI",
+                    crate::temperature(s, "cpu"),
+                    crate::temperature(s, "gpu")
+                ),
+            )?;
             row(5, MUTED, "    PERFORMANCE MODE")?;
             row(10, MUTED, "    FAN CONTROL")?;
             for (i, (kind, name)) in OPTIONS.iter().enumerate() {
@@ -635,7 +636,7 @@ impl Dashboard {
                 if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
                 } else {
-                    "Opening NitroSense can restore the saved scenario."
+                    "Performance on AC: GPU P0 +100 MHz."
                 },
             )?;
             row(
@@ -769,8 +770,10 @@ mod tests {
 
     #[test]
     fn custom_slider_has_one_thousand_rpm_steps_and_respects_page_bounds() {
-        let mut ui = Dashboard::default();
-        ui.speeds = json!({"cpu": 2910, "gpu": 4500});
+        let mut ui = Dashboard {
+            speeds: json!({"cpu": 2910, "gpu": 4500}),
+            ..Dashboard::default()
+        };
         ui.navigate(KeyCode::Char('7'));
         assert!(ui.custom_selected());
         assert_eq!(ui.fan_targets(), [3000, 5000]);
