@@ -38,8 +38,8 @@ class Setup {
         }
         if (!Ask(Text("Install NitroSense CLI for this user?", "Instalar o NitroSense CLI para este usuário?"))) return null;
         var options = Ask(Text("Create a desktop shortcut?", "Criar um atalho na área de trabalho?")) ? " -DesktopShortcut" : "";
-        if (!Ask(Text("Disable Acer app startup and restore CLI preferences at sign-in?",
-            "Desativar a abertura automática do aplicativo da Acer e restaurar as preferências do CLI ao entrar no Windows?")))
+        if (!Ask(Text("Restore CLI preferences at sign-in (Windows may request administrator approval)?",
+            "Restaurar as preferências do CLI ao entrar no Windows (pode solicitar permissão de administrador)?")))
             options += " -KeepStartup";
         return options;
     }

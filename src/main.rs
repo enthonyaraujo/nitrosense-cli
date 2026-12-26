@@ -193,6 +193,9 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err("A terminal is required. Use 'nitrosense --help' for commands.".into());
             }
+            if service::request_admin(false)? {
+                return Ok(());
+            }
             return tui::run().map_err(|e| e.to_string());
         }
         Action::Hardware => service::hardware()?,
@@ -236,6 +239,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
+        };
+    }
+    if argv == ["--login"] {
+        return match service::request_admin(true) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) if persist::run("apply").is_ok() => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
         };
     }
     let machine = argv.iter().any(|v| v == "--json");

@@ -61,7 +61,7 @@ function Build-NitroCli {
     $cargoBin = Split-Path $cargo
     $env:Path = "$cargoBin;$env:Path"
     $target = Join-Path $PSScriptRoot 'target'
-    Invoke-Checked $cargo @('test','--target-dir',$target)
+    Invoke-Checked $cargo @('test','--locked','--target-dir',$target)
     Invoke-Checked $cargo @('build','--release','--locked','--target-dir',$target)
     New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
     Copy-Item -LiteralPath "$target\release\nitrosense.exe" -Destination 'dist\nitrosense.exe' -Force
@@ -88,7 +88,7 @@ try {
         throw (Get-SetupText "Unmanaged file at $exe" "O instalador não reconhece o arquivo em $exe")
     }
     if ($installed -and (Get-Process -Name nitrosense -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
-        throw (Get-SetupText 'Close NitroSense CLI before continuing.' 'Feche o NitroSense CLI antes de continuar.')
+        throw (Get-SetupText 'Close the dashboard and run nitrosense power stop before continuing.' 'Feche o painel e execute nitrosense power stop antes de continuar.')
     }
     if ($Remove) {
         if (!$installed) { throw (Get-SetupText 'NitroSense CLI is not installed.' 'O NitroSense CLI não está instalado.') }
@@ -97,6 +97,7 @@ try {
             Invoke-Checked $exe @('startup','restore') | Out-Null
         }
         $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
+        Remove-NitroShortcut $login $exe '--login'
         Remove-NitroShortcut $login $exe 'persist apply'
         if ($DesktopDirectory) { Remove-NitroShortcut (Join-Path $DesktopDirectory 'NitroSense CLI.lnk') $exe 'tui' }
         # The npm directory and its PATH entry are shared with other commands.
@@ -104,9 +105,6 @@ try {
         Remove-Item -LiteralPath $marker
         Write-Host (Get-SetupText 'NitroSense CLI has been uninstalled.' 'NitroSense CLI desinstalado.')
         return
-    }
-    if (!(Test-Path 'C:\Program Files\nodejs\node.exe')) {
-        throw (Get-SetupText 'Install Node.js in C:\Program Files\nodejs first.' 'Instale o Node.js em C:\Program Files\nodejs antes de continuar.')
     }
     if ($Packaged) {
         $src = Join-Path $PSScriptRoot 'nitrosense.exe'
@@ -134,8 +132,20 @@ try {
     if ($DesktopShortcut) {
         New-NitroShortcut $DesktopDirectory $exe
     }
+    # Preserve the previous login choice when upgrading the managed executable.
+    $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
+    if ($KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($login)
+        if ($link.TargetPath -eq $exe -and $link.Arguments -eq 'persist apply') {
+            Invoke-Checked $exe @('persist','enable') | Out-Null
+        }
+    }
+    # Optional one-time import. Clean installations do not require an Acer directory.
+    if (Test-Path -LiteralPath 'C:\ProgramData\OEM\NitroSense\ProfilePool\config.json') {
+        & $exe profiles --json | Out-Null
+        if ($LASTEXITCODE) { Write-Warning 'Could not import Acer scenarios. Run nitrosense profiles to retry.' }
+    }
     if (!$KeepStartup) {
-        Invoke-Checked $exe @('startup','disable') | Out-Null
         Invoke-Checked $exe @('persist','enable') | Out-Null
     }
     if ($Packaged) {

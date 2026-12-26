@@ -7,22 +7,16 @@ $folder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
 $file = Join-Path $folder 'NitroSense CLI - Restore.lnk'
 $label = 'NitroSense CLI - restore saved mode and fans at sign-in'
 $target = $env:NITROSENSE_LOGIN_EXE
-$arguments = 'persist apply'
-if ($env:NITROSENSE_LOGIN_JS) {
-    $arguments = '"' + $env:NITROSENSE_LOGIN_JS + '" ' + $arguments
-}
+$arguments = '--login'
 $shell = New-Object -ComObject WScript.Shell
 if (Test-Path -LiteralPath $file) {
     $old = $shell.CreateShortcut($file)
-    if ($old.Description -ne $label -or $old.Arguments -notmatch '(^| )persist apply$') {
+    if ($old.Description -ne $label -or $old.Arguments -notin 'persist apply','--login') {
         throw 'An unrelated shortcut uses the same name. No changes made.'
     }
 }
 if ($operation -eq 'enable') {
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw 'CLI executable not found.' }
-    if ($env:NITROSENSE_LOGIN_JS -and !(Test-Path -LiteralPath $env:NITROSENSE_LOGIN_JS -PathType Leaf)) {
-        throw 'CLI script not found.'
-    }
     if (!$old -or $old.TargetPath -ne $target -or $old.Arguments -ne $arguments) {
         $link = $shell.CreateShortcut($file)
         $link.TargetPath = $target
