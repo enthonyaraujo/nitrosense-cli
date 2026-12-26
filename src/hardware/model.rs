@@ -115,11 +115,16 @@ fn candidate(id: &Identity) -> Option<&'static Platform> {
 }
 
 pub fn basic_model() -> Option<&'static str> {
+    basic_identity().map(|(name, _)| name)
+}
+
+// Both path components come from the fixed model table and validated Vx.yy format.
+pub(crate) fn basic_identity() -> Option<(&'static str, String)> {
     let id = Identity::read().ok()?;
     if id.profile().is_some() {
         return None;
     }
-    candidate(&id).map(|p| p.name)
+    candidate(&id).map(|p| (p.name, id.bios))
 }
 
 fn v15_check(report: &Value, id: &Identity) -> Result<(), &'static str> {

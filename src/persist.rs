@@ -1,5 +1,6 @@
 use crate::control::{self, Acer, AppResult, Setting};
 use crate::fan;
+use crate::hardware::{model, v15};
 use crate::service::{self, Session};
 use serde_json::{json, Value};
 use std::{
@@ -72,7 +73,10 @@ fn check(hw: &mut impl Acer, expected: &str) -> AppResult<()> {
     Ok(())
 }
 
-fn validate(supply: &str, setting: Setting, value: &str) -> AppResult<()> {
+pub(crate) fn validate(supply: &str, setting: Setting, value: &str) -> AppResult<()> {
+    if !matches!(supply, "ac" | "battery") {
+        return Err("Unknown power source.".into());
+    }
     if setting == Setting::Fan && value.starts_with("custom ") {
         return fan::parse_saved(value).map(|_| ());
     }
@@ -84,6 +88,9 @@ fn validate(supply: &str, setting: Setting, value: &str) -> AppResult<()> {
 }
 
 fn profile(dir: &Path, supply: &str) -> AppResult<Value> {
+    if !matches!(supply, "ac" | "battery") {
+        return Err("Unknown power source.".into());
+    }
     let mut saved = json!({});
     for kind in [Setting::Mode, Setting::Fan] {
         let key = kind.key();
@@ -129,23 +136,39 @@ pub(crate) fn remember_at(
     validate(supply, kind, target)?;
     let mut result = control::change(hw, kind, target, wait)?;
     check(hw, supply)?;
+    save_setting(dir, supply, kind, target, &mut result)?;
+    Ok(result)
+}
+
+pub(crate) fn save_setting(
+    dir: &Path,
+    supply: &str,
+    kind: Setting,
+    target: &str,
+    result: &mut Value,
+) -> AppResult<()> {
+    validate(supply, kind, target)?;
     write(dir, &format!("{supply}-{}.txt", kind.key()), target)
         .map_err(|e| format!("Firmware confirmed the setting, but saving failed: {e}"))?;
     result["savedFor"] = json!(supply);
-    Ok(result)
+    Ok(())
 }
 
 fn snapshot(dir: &Path, hw: &mut impl Acer) -> AppResult<Value> {
     let state = control::status(hw)?;
-    let supply = crate::label(&state, "power");
-    let mode = crate::label(&state, "mode");
+    check(hw, crate::label(&state, "power"))?;
+    save_snapshot(dir, &state)
+}
+
+pub(crate) fn save_snapshot(dir: &Path, state: &Value) -> AppResult<Value> {
+    let supply = crate::label(state, "power");
+    let mode = crate::label(state, "mode");
     let fan = state["fanPreference"]
         .as_str()
-        .unwrap_or_else(|| crate::label(&state, "fan"));
+        .unwrap_or_else(|| crate::label(state, "fan"));
     validate(supply, Setting::Mode, mode)?;
     validate(supply, Setting::Fan, fan)
         .map_err(|_| "Unsupported fan configuration. Choose auto, max or a custom target.")?;
-    check(hw, supply)?;
     write(dir, &format!("{supply}-mode.txt"), mode)?;
     write(dir, &format!("{supply}-fan.txt"), fan)?;
     Ok(json!({"source":supply,"mode":mode,"fan":fan,
@@ -158,16 +181,34 @@ pub(crate) fn apply(
     supply: &str,
     wait: impl Fn(Duration),
 ) -> AppResult<Value> {
+    apply_saved(dir, supply, None, |kind, value| {
+        check(hw, supply)?;
+        if kind == Setting::Fan && value.starts_with("custom ") {
+            fan::restore(hw, value, &wait)?;
+        } else {
+            control::change(hw, kind, value, &wait)?;
+        }
+        check(hw, supply)
+    })
+}
+
+pub(crate) fn apply_saved(
+    dir: &Path,
+    supply: &str,
+    current_mode: Option<u64>,
+    mut change: impl FnMut(Setting, &str) -> AppResult<()>,
+) -> AppResult<Value> {
     let mut saved = profile(dir, supply)?;
+    // An incompatible firmware mode can survive a source switch even if
+    // the destination has only a fan preference. Never save the fallback.
+    if saved["mode"].is_null() && current_mode.is_some_and(|m| !control::available(supply, m)) {
+        saved["mode"] = json!("balanced");
+        saved["fallback"] = json!(true);
+    }
     let mut confirmed = vec![];
     for kind in [Setting::Mode, Setting::Fan] {
         if let Some(value) = saved[kind.key()].as_str() {
-            check(hw, supply)?;
-            if kind == Setting::Fan && value.starts_with("custom ") {
-                fan::restore(hw, value, &wait)?;
-            } else {
-                control::change(hw, kind, value, &wait)?;
-            }
+            change(kind, value)?;
             confirmed.push(format!("{} {value}", kind.key()));
         }
     }
@@ -181,8 +222,8 @@ pub(crate) fn apply(
     Ok(saved)
 }
 
-fn restore(dir: &Path) -> AppResult<Value> {
-    if ![
+fn has_preferences(dir: &Path) -> bool {
+    [
         "ac-mode.txt",
         "ac-fan.txt",
         "battery-mode.txt",
@@ -190,8 +231,19 @@ fn restore(dir: &Path) -> AppResult<Value> {
     ]
     .iter()
     .any(|name| dir.join(name).exists())
-    {
+}
+
+pub fn login_needed() -> bool {
+    (model::require_profile().is_ok() || model::basic_model().is_some())
+        && preference_dir().is_ok_and(|dir| has_preferences(&dir))
+}
+
+fn restore(dir: &Path, basic: bool) -> AppResult<Value> {
+    if !has_preferences(dir) {
         return Ok(json!({"message":"No preferences saved. Nothing to restore."}));
+    }
+    if basic {
+        return v15::restore(dir, None);
     }
     // Retry startup only. Never resend a write after a timeout or a reversion.
     let mut failure = String::new();
@@ -220,16 +272,37 @@ fn describe(profile: &Value) -> String {
     format!("mode {} | fan {}", field("mode"), field("fan"))
 }
 
+pub(crate) fn basic_dir(model: &str, bios: &str) -> AppResult<PathBuf> {
+    Ok(directory()?.join("v15").join(model).join(bios))
+}
+
+fn preference_dir() -> AppResult<PathBuf> {
+    match model::basic_identity() {
+        Some((model, bios)) => basic_dir(model, &bios),
+        None => directory(),
+    }
+}
+
 pub fn run(operation: &str) -> AppResult<Value> {
-    if matches!(operation, "apply" | "enable" | "save") {
+    let basic = model::basic_model().is_some();
+    if basic && operation == "enable" {
+        if model::detect()?["access"] != "v15-basic" {
+            return Err(
+                "Login restore requires compatible V15 hardware. Run nitrosense detect.".into(),
+            );
+        }
+    } else if !basic && matches!(operation, "apply" | "enable" | "save") {
         crate::hardware::model::require_profile()?;
     }
-    let dir = directory()?;
+    let dir = preference_dir()?;
     if operation == "save" {
+        if basic {
+            return v15::snapshot();
+        }
         return snapshot(&dir, &mut Session::open()?);
     }
     if operation == "apply" {
-        let result = restore(&dir);
+        let result = restore(&dir, basic);
         match &result {
             Ok(v) => write(&dir, "last-restore.txt", crate::label(v, "message"))?,
             Err(e) => {
@@ -265,13 +338,18 @@ pub fn run(operation: &str) -> AppResult<Value> {
     Ok(data)
 }
 pub fn last_event() -> AppResult<String> {
-    Ok(read(&directory()?, "last-power.txt")?.unwrap_or_default())
+    Ok(read(&preference_dir()?, "last-power.txt")?.unwrap_or_default())
 }
 
 pub fn log_event(message: &str) {
-    if let Ok(dir) = directory() {
+    if let Ok(dir) = preference_dir() {
         let _ = write(&dir, "last-power.txt", message);
     }
+}
+
+pub fn basic_transition(source: &str) -> AppResult<String> {
+    let report = v15::restore(&preference_dir()?, Some(source))?;
+    Ok(crate::label(&report, "message").to_owned())
 }
 
 pub fn transition() -> AppResult<String> {
@@ -288,4 +366,37 @@ pub fn transition() -> AppResult<String> {
     }
     let report = apply(&dir, &mut hw, supply, thread::sleep)?;
     Ok(crate::label(&report, "message").to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v15_directories_do_not_reuse_full_or_other_firmware_preferences() {
+        let mut dirs = std::collections::HashSet::new();
+        dirs.insert(directory().unwrap());
+        for suffix in ["41", "42", "51", "52"] {
+            for bios in ["V1.59", "V2.01"] {
+                assert!(dirs.insert(basic_dir(&format!("Nitro ANV15-{suffix}"), bios).unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn incompatible_mode_falls_back_without_creating_a_preference() {
+        let dir = std::env::temp_dir().join(format!("nitrosense-fallback-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for (source, mode) in [("ac", 6), ("battery", 0), ("battery", 4)] {
+            let result = apply_saved(&dir, source, Some(mode), |kind, target| {
+                assert_eq!((kind, target), (Setting::Mode, "balanced"));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(result["fallback"], true);
+            assert_eq!(profile(&dir, source).unwrap(), json!({}));
+            apply_saved(&dir, source, Some(1), |_, _| panic!()).unwrap();
+        }
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }

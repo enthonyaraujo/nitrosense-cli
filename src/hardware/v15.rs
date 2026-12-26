@@ -1,6 +1,7 @@
-// Restricted V15 backend. Only Performance needs NVML and the power monitor.
+// Restricted V15 backend. Only Performance needs NVML.
 use super::{behavior_word, model, supply, Input, Wmi};
 use crate::control::{self, AppResult, Setting};
+use crate::{persist, power};
 use serde_json::{json, Value};
 use std::{thread, time::Duration};
 
@@ -84,7 +85,7 @@ impl State {
             "mode":Setting::Mode.name(self.mode),"fan":Setting::Fan.name(self.fan),
             "temperaturesC":{"cpu":self.temperatures[0],"gpu":self.temperatures[1]},
             "rpm":{"cpu":self.rpm[0],"gpu":self.rpm[1]},
-            "modeMask":"0x53","persistent":false});
+            "modeMask":"0x53","persistent":true});
         status["basicFans"] = if self.rpm.contains(&0) {
             json!(["auto", "max"])
         } else {
@@ -98,12 +99,27 @@ impl State {
     }
 }
 
+#[cfg(test)]
 fn apply(
     hw: &impl Firmware,
     kind: Setting,
     target: &str,
     wait: impl Fn(Duration),
 ) -> AppResult<Value> {
+    apply_state(hw, State::read(hw)?, kind, target, wait)
+}
+
+fn apply_state(
+    hw: &impl Firmware,
+    state: State,
+    kind: Setting,
+    target: &str,
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
+    if kind == Setting::Fan && target.starts_with("custom ") {
+        manual(hw, state, |fans| crate::fan::restore(fans, target, wait))?;
+        return Ok(json!({"setting":"fan","current":"custom","preference":target}));
+    }
     let code = kind.code(target)?;
     if !matches!(
         (kind, code),
@@ -111,7 +127,6 @@ fn apply(
     ) {
         return Err("V15 basic: use quiet, balanced, eco or fan auto/max.".into());
     }
-    let state = State::read(hw)?;
     let (previous, method, input) = match kind {
         Setting::Mode => {
             if !control::available(state.power, code) {
@@ -165,6 +180,11 @@ fn apply(
 pub(crate) fn with_checked_session(
     op: impl FnOnce(&mut super::Session, &Value) -> AppResult<Value>,
 ) -> AppResult<Value> {
+    let (mut session, report) = open_checked()?;
+    op(&mut session, &report)
+}
+
+fn open_checked() -> AppResult<(super::Session, Value)> {
     let report = model::detect()?;
     if report["v15"]["metadataMatch"] != true {
         return Err(format!(
@@ -180,8 +200,7 @@ pub(crate) fn with_checked_session(
     if report["systemProductName"] != name {
         return Err("V15 identity changed.".into());
     }
-    let mut session = super::Session::connect(name, INSTANCE)?;
-    op(&mut session, &report)
+    Ok((super::Session::connect(name, INSTANCE)?, report))
 }
 
 fn with_device(
@@ -302,59 +321,184 @@ impl<H: Firmware> control::Acer for ManualFans<'_, H> {
     }
 }
 
-fn tune(hw: &impl Firmware, targets: [u64; 2], wait: impl Fn(Duration)) -> AppResult<Value> {
-    let expected = State::read(hw)?;
-    let power = expected.power;
+fn manual<H: Firmware, T>(
+    hw: &H,
+    expected: State,
+    operation: impl FnOnce(&mut ManualFans<'_, H>) -> AppResult<T>,
+) -> AppResult<T> {
     let mut fans = ManualFans {
         hw,
         expected,
         touched: false,
     };
-    match crate::fan::tune(&mut fans, targets, power, wait) {
-        Ok(mut result) => {
-            result["persistent"] = json!(false);
-            result["access"] = json!("v15-basic");
-            Ok(result)
-        }
+    match operation(&mut fans) {
         Err(error) if fans.touched => match fans.automatic() {
             Ok(()) => Err(format!("Automatic fans restored. {error}")),
             Err(reset) => Err(format!(
                 "Fan recovery failed: {reset} Original error: {error}"
             )),
         },
-        Err(error) => Err(error),
+        result => result,
     }
 }
 
-pub fn custom(targets: [u64; 2]) -> AppResult<Value> {
-    with_device(|session, report| {
-        if report["access"] != "v15-basic" {
-            return Err("Use the verified fan controller on this device.".into());
+fn tune_state(
+    hw: &impl Firmware,
+    state: State,
+    targets: [u64; 2],
+    wait: impl Fn(Duration),
+) -> AppResult<Value> {
+    let source = state.power;
+    let mut result = manual(hw, state, |fans| {
+        crate::fan::tune(fans, targets, source, wait)
+    })?;
+    result["persistent"] = json!(false);
+    result["access"] = json!("v15-basic");
+    Ok(result)
+}
+
+fn preferences(report: &Value) -> AppResult<std::path::PathBuf> {
+    if report["access"] != "v15-basic" {
+        return Err("Use the verified control profile on this device.".into());
+    }
+    persist::basic_dir(
+        crate::label(report, "systemProductName"),
+        crate::label(report, "bios"),
+    )
+}
+
+fn check_source(hw: &impl Firmware, expected: &str) -> AppResult<()> {
+    if hw.power()? != expected {
+        return Err("V15: power source changed. Check status.".into());
+    }
+    Ok(())
+}
+
+fn set_checked(
+    session: &mut super::Session,
+    report: &Value,
+    source: &str,
+    kind: Setting,
+    target: &str,
+) -> AppResult<Value> {
+    persist::validate(source, kind, target)?;
+    let state = State::read(&session.wmi)?;
+    if state.power != source {
+        return Err("V15: power source changed before applying preferences.".into());
+    }
+    let result = if kind == Setting::Mode
+        && (target == "performance" || state.mode == 4 || power::owns_offset())
+    {
+        if target == "performance"
+            && report["performanceTarget"]["pci"] != super::Gpu::open(session.model)?.pci
+        {
+            return Err("NVML and Windows disagree about the GPU.".into());
         }
-        tune(&session.wmi, targets, thread::sleep)
+        check_source(&session.wmi, source)?;
+        control::change(session, kind, target, thread::sleep)?
+    } else {
+        apply_state(&session.wmi, state, kind, target, thread::sleep)?
+    };
+    check_source(&session.wmi, source)?;
+    Ok(result)
+}
+
+fn remember(
+    kind: Setting,
+    target: Option<&str>,
+    op: impl FnOnce(&mut super::Session, &Value, State) -> AppResult<Value>,
+) -> AppResult<Value> {
+    with_device(|session, report| {
+        let dir = preferences(report)?;
+        let state = State::read(&session.wmi)?;
+        let source = state.power;
+        if let Some(value) = target {
+            persist::validate(source, kind, value)?;
+        }
+        power::ensure_v15()?;
+        let mut result = op(session, report, state)?;
+        check_source(&session.wmi, source)?;
+        let value = target
+            .unwrap_or_else(|| crate::label(&result, "preference"))
+            .to_owned();
+        persist::save_setting(&dir, source, kind, &value, &mut result)?;
+        result["persistent"] = json!(true);
+        result["access"] = json!("v15-basic");
+        Ok(result)
+    })
+}
+
+pub fn custom(targets: [u64; 2]) -> AppResult<Value> {
+    remember(Setting::Fan, None, |session, _, state| {
+        tune_state(&session.wmi, state, targets, thread::sleep)
     })
 }
 
 pub fn change(kind: Setting, target: &str) -> AppResult<Value> {
+    remember(kind, Some(target), |session, report, state| {
+        set_checked(session, report, state.power, kind, target)
+    })
+}
+
+// --wmi is a one-shot change. It must not replace the saved AC/DC mode.
+pub fn direct_mode(target: &str) -> AppResult<Value> {
     with_device(|session, report| {
         if report["access"] != "v15-basic" {
             return Err("Use the verified control profile on this device.".into());
         }
-        if kind == Setting::Mode {
-            let state = State::read(&session.wmi)?;
-            if target == "performance" || state.mode == 4 || crate::power::owns_offset() {
-                if target == "performance"
-                    && report["performanceTarget"]["pci"] != super::Gpu::open(session.model)?.pci
-                {
-                    return Err("NVML and Windows disagree about the GPU.".into());
-                }
-                let mut result = control::change(session, kind, target, thread::sleep)?;
-                result["persistent"] = json!(false);
-                result["access"] = json!("v15-basic");
-                return Ok(result);
+        let source = session.wmi.power()?;
+        let mut result = set_checked(session, report, source, Setting::Mode, target)?;
+        result["persistent"] = json!(false);
+        result["access"] = json!("v15-basic");
+        Ok(result)
+    })
+}
+
+pub fn snapshot() -> AppResult<Value> {
+    with_device(|session, report| {
+        let dir = preferences(report)?;
+        let state = State::read(&session.wmi)?;
+        if state.mode == 4 {
+            let gpu = super::Gpu::open(session.model)?;
+            if !power::owns_offset()
+                || report["performanceTarget"]["pci"] != gpu.pci
+                || !gpu.sample()?.matches(true)
+            {
+                return Err("Apply Performance with this CLI before saving it.".into());
             }
         }
-        apply(&session.wmi, kind, target, thread::sleep)
+        if state.fan == 2 && state.rpm.contains(&0) {
+            return Err("V15: both fans must report positive RPM.".into());
+        }
+        power::ensure_v15()?;
+        check_source(&session.wmi, state.power)?;
+        persist::save_snapshot(&dir, &state.status())
+    })
+}
+
+pub(crate) fn restore(dir: &std::path::Path, expected: Option<&str>) -> AppResult<Value> {
+    // Retry discovery at login only. No operation that can write is retried.
+    let mut opened = open_checked();
+    if expected.is_none() {
+        for seconds in [2, 5, 10] {
+            if opened.is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_secs(seconds));
+            opened = open_checked();
+        }
+    }
+    let (mut session, report) = opened?;
+    if preferences(&report)? != dir {
+        return Err("V15: preference profile changed.".into());
+    }
+    let state = State::read(&session.wmi)?;
+    if expected.is_some_and(|s| s != state.power) {
+        return Err("V15: stale power notification.".into());
+    }
+    power::ensure_v15()?;
+    persist::apply_saved(dir, state.power, Some(state.mode), |kind, target| {
+        set_checked(&mut session, &report, state.power, kind, target).map(|_| ())
     })
 }
 
@@ -362,6 +506,73 @@ pub fn change(kind: Setting, target: &str) -> AppResult<Value> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    fn tune(hw: &impl Firmware, targets: [u64; 2], wait: impl Fn(Duration)) -> AppResult<Value> {
+        tune_state(hw, State::read(hw)?, targets, wait)
+    }
+
+    #[test]
+    fn v15_saved_manual_restores_percentages_and_recovers_on_interruption() {
+        let board = Board::new();
+        apply(&board, Setting::Fan, "custom 45% 65%", |_| {}).unwrap();
+        assert_eq!(board.percent.get(), [45, 65]);
+        assert_eq!(board.writes.get(), 3);
+        apply(&board, Setting::Fan, "custom 45% 65%", |_| panic!()).unwrap();
+        assert_eq!(board.writes.get(), 3);
+        assert!(apply(&board, Setting::Fan, "custom 35% 75%", |_| board
+            .power
+            .set("battery"))
+        .is_err());
+        assert_eq!(board.fan.get(), 0x41);
+        let stalled = Board {
+            rpm: 0,
+            ..Board::new()
+        };
+        assert!(apply(&stalled, Setting::Fan, "custom 45% 65%", |_| panic!()).is_err());
+        assert_eq!(stalled.writes.get(), 0);
+    }
+
+    #[test]
+    fn v15_round_trip_restores_snapshots_without_crossing_sources() {
+        let dir = std::env::temp_dir().join(format!("nitrosense-v15-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let board = Board::new();
+        board.mode.set(0);
+        board.fan.set(0xc3);
+        board.percent.set([40, 65]);
+        persist::save_snapshot(&dir, &State::read(&board).unwrap().status()).unwrap();
+        board.power.set("battery");
+        board.mode.set(6);
+        board.fan.set(0x41);
+        persist::save_snapshot(&dir, &State::read(&board).unwrap().status()).unwrap();
+        let restore = || {
+            let current = State::read(&board)?;
+            persist::apply_saved(&dir, current.power, Some(current.mode), |kind, target| {
+                check_source(&board, current.power)?;
+                apply(&board, kind, target, |_| {}).map(|_| ())
+            })
+        };
+        board.power.set("ac");
+        board.percent.set([50, 50]);
+        restore().unwrap();
+        assert_eq!(
+            (board.mode.get(), board.fan.get(), board.percent.get()),
+            (0, 0xc3, [40, 65])
+        );
+        board.power.set("battery");
+        restore().unwrap();
+        assert_eq!((board.mode.get(), board.fan.get()), (6, 0x41));
+        let writes = board.writes.get();
+        restore().unwrap();
+        assert_eq!(board.writes.get(), writes);
+        persist::write(&dir, "battery-mode.txt", "performance").unwrap();
+        assert!(restore().is_err());
+        board.power.set("ac");
+        persist::write(&dir, "ac-fan.txt", "custom 1% 90%").unwrap();
+        assert!(restore().is_err());
+        assert_eq!(board.writes.get(), writes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     struct Board {
         power: Cell<&'static str>,

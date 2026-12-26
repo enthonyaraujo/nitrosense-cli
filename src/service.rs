@@ -32,7 +32,7 @@ pub fn hardware() -> AppResult<Value> {
 
 pub fn direct_mode(target: &str) -> AppResult<Value> {
     if crate::model::basic_model().is_some() {
-        return crate::v15::change(Setting::Mode, target);
+        return crate::v15::direct_mode(target);
     }
     control::change(&mut Session::open()?, Setting::Mode, target, thread::sleep)
 }
