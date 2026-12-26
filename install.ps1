@@ -158,7 +158,7 @@ try {
     $login = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\NitroSense CLI - Restore.lnk'
     $control = (Invoke-Checked $exe @('detect','--json') | ConvertFrom-Json).access -eq 'profile'
     if (!$control) {
-        Write-Host (Get-SetupText 'Inventory only. Login restore will not be enabled.' 'Somente diagnóstico. A restauração no login não será ativada.')
+        Write-Host (Get-SetupText 'Login restore requires a verified profile. Run nitrosense detect.' 'Restauração no login requer perfil validado. Execute nitrosense detect.')
         $restartMonitor = $false
     }
     if ($control -and $KeepStartup -and $installed -and (Test-Path -LiteralPath $login)) {

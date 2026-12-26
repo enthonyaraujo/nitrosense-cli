@@ -4,6 +4,7 @@ Usage: nitrosense [COMMAND] [--json]
 
 Commands:
   detect               Identify this computer and inspect WMI signatures
+  v15-check            Run live read-only checks for Nitro V 15 basic control
   models               List catalog evidence and verified BIOS versions
   tui                  Open the interactive dashboard (default)
   status               Show power, mode, fans and temperatures
@@ -46,8 +47,10 @@ Examples:
   nitrosense usb-charging on
 
 Use quiet or performance on AC power and eco on battery.
-Inventory works without a verified control profile. See detect --json.
-Hardware control requires an administrator terminal and a verified profile.
+Use an administrator terminal for hardware commands. See detect --json.
+ANV15-41/42/51/52 candidates must pass identity and live firmware checks.
+V15 basic: quiet/balanced/eco and fan auto/max. No automatic restore.
+Performance, manual RPM and device settings require a verified profile.
 Performance requires the tested RTX 3050 6 GB and NVIDIA NVML.
 Performance uses +100 MHz on GPU P0. Switch to balanced to reset it.
 Custom tunes percentages using measured RPM. No continuous regulation.

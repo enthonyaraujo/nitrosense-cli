@@ -23,10 +23,17 @@ pub fn inventory() -> AppResult<Value> {
 }
 
 pub fn hardware() -> AppResult<Value> {
+    if crate::model::basic_model().is_some() {
+        let state = crate::v15::check()?;
+        return control::decode_wmi(Setting::Mode.code(crate::label(&state, "mode"))? << 8);
+    }
     control::decode_wmi(Session::open()?.mode()? << 8)
 }
 
 pub fn direct_mode(target: &str) -> AppResult<Value> {
+    if crate::model::basic_model().is_some() {
+        return crate::v15::change(Setting::Mode, target);
+    }
     control::change(&mut Session::open()?, Setting::Mode, target, thread::sleep)
 }
 

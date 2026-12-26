@@ -1,6 +1,7 @@
 mod gpu;
 pub mod model;
 mod settings;
+pub mod v15;
 mod wmi;
 
 use crate::control::{self, Acer, AppResult};
@@ -69,6 +70,19 @@ pub struct Session {
     wmi: Wmi,
     _lock: crate::power::Lock,
 }
+
+impl Wmi {
+    fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
+        let result = self
+            .invoke("AcerGamingFunction", method, &[("gmInput", arg)])?
+            .number("gmOutput")?;
+        if result & 255 != 0 {
+            return Err(format!("{method} firmware error {}.", result & 255));
+        }
+        Ok(result >> 8)
+    }
+}
+
 impl Session {
     pub fn open() -> AppResult<Self> {
         let profile = model::require_profile()?;
@@ -80,14 +94,7 @@ impl Session {
         })
     }
     fn gaming(&self, method: &str, arg: Input) -> AppResult<u64> {
-        let result = self
-            .wmi
-            .invoke("AcerGamingFunction", method, &[("gmInput", arg)])?
-            .number("gmOutput")?;
-        if result & 255 != 0 {
-            return Err(format!("{method} firmware error {}.", result & 255));
-        }
-        Ok(result >> 8)
+        self.wmi.gaming(method, arg)
     }
     fn set(&self, method: &str, value: u64) -> AppResult<()> {
         if self.gaming(method, Input::Long(value))? != 0 {

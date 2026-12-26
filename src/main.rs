@@ -10,7 +10,7 @@ mod tests;
 mod tui;
 
 use control::{AppResult, Setting};
-use hardware::model;
+use hardware::{model, v15};
 use serde_json::{json, Value};
 use service::Session;
 use std::io::IsTerminal;
@@ -20,6 +20,7 @@ const HELP: &str = include_str!("help.txt");
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    V15Check,
     Detect,
     Models,
     DirectMode(String),
@@ -48,6 +49,7 @@ fn parse(args: &[&str], machine: bool) -> AppResult<Action> {
         ["--version" | "-V"] => Ok(Action::Version),
         ["status"] => Ok(Action::Status),
         ["detect"] => Ok(Action::Detect),
+        ["v15-check"] => Ok(Action::V15Check),
         ["models"] => Ok(Action::Models),
         ["hardware"] => Ok(Action::Hardware),
         ["rpm"] => Ok(Action::Rpm),
@@ -107,6 +109,14 @@ fn temperature(state: &Value, key: &str) -> String {
 fn render(action: &Action, v: &Value) -> String {
     match action {
         Action::Detect => model::describe(v, persist::portuguese()),
+        Action::V15Check => format!(
+            "{}  |  BIOS {}  |  V15 check passed (read only)\n{}\nCPU {}  |  GPU {}",
+            label(v, "model"),
+            label(v, "bios"),
+            render(&Action::Status, v),
+            speed(&v["rpm"], "cpu"),
+            speed(&v["rpm"], "gpu")
+        ),
         Action::Models => model::list_text(v),
         Action::Help => HELP.trim_end().into(),
         Action::Version => format!("nitrosense {}", env!("CARGO_PKG_VERSION")),
@@ -185,6 +195,9 @@ fn render(action: &Action, v: &Value) -> String {
                 .as_i64()
                 .map(|n| format!(" GPU P0 {n:+} MHz."))
                 .unwrap_or_default();
+            if v["persistent"] == false {
+                return format!("{message} Current session only.");
+            }
             format!("{message}{gpu} Saved for {}.", label(v, "savedFor"))
         }
         Action::Tui => String::new(),
@@ -195,6 +208,11 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
     let action = parse(args, machine)?;
     let result = match &action {
         Action::Detect => model::detect()?,
+        Action::V15Check => {
+            let mut probe = v15::check()?;
+            probe["access"] = json!("read-only");
+            probe
+        }
         Action::Models => model::models(),
         Action::Help => json!({"help":HELP.trim_end()}),
         Action::Version => json!({"version":env!("CARGO_PKG_VERSION")}),
@@ -202,13 +220,18 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err("A terminal is required. Use 'nitrosense --help' for commands.".into());
             }
-            let Ok(profile) = model::require_profile() else {
-                return tui::inventory().map_err(|e| e.to_string());
+            let (name, basic) = match (model::require_profile(), model::basic_model()) {
+                (Ok(p), _) => (p.model, false),
+                (_, Some(name)) => (name, true),
+                _ => return tui::inventory().map_err(|e| e.to_string()),
             };
             if service::request_admin(false)? {
                 return Ok(());
             }
-            return tui::run(profile.model).map_err(|e| e.to_string());
+            if basic && model::detect()?["access"] != "v15-basic" {
+                return tui::inventory().map_err(|e| e.to_string());
+            }
+            return tui::run(name, basic).map_err(|e| e.to_string());
         }
         Action::Hardware => service::hardware()?,
         Action::Settings => device::settings(),
@@ -222,6 +245,11 @@ fn run(args: &[&str], machine: bool) -> AppResult<()> {
         Action::Persist(operation) => persist::run(operation)?,
         Action::Power(operation) => power::command(operation)?,
         Action::Profiles => control::profiles()?,
+        Action::Status if model::basic_model().is_some() => v15::check()?,
+        Action::Rpm if model::basic_model().is_some() => v15::check()?["rpm"].take(),
+        Action::Change(kind, target) if model::basic_model().is_some() => {
+            v15::change(*kind, target)?
+        }
         Action::Status => control::status(&mut Session::open()?)?,
         Action::Rpm => control::rpm(&mut Session::open()?)?,
         Action::Custom(rpm) => persist::custom(&mut Session::open()?, *rpm)?,

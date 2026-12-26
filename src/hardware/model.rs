@@ -50,7 +50,115 @@ impl Identity {
 
 pub fn require_profile() -> AppResult<&'static Profile> {
     Identity::read()?.profile().ok_or_else(||
-        "No verified control profile for this system. Run 'nitrosense detect' for read-only diagnostics.".into())
+        "This operation requires a fully verified profile. Run 'nitrosense detect' to check access.".into())
+}
+
+// GPU IDs from the four Acer 5.1.385 INIs identify the platform only.
+// These entries cannot create a Profile or authorize NVML writes.
+struct Platform {
+    name: &'static str,
+    subsystem: &'static str,
+    devices: &'static [&'static str],
+}
+
+const V15: &[Platform] = &[
+    Platform {
+        name: "Nitro ANV15-41",
+        subsystem: "17581025",
+        devices: &["28A0", "28A1", "25AC", "25AD"],
+    },
+    Platform {
+        name: "Nitro ANV15-42",
+        subsystem: "18551025",
+        devices: &["28A1", "25AC"],
+    },
+    Platform {
+        name: "Nitro ANV15-51",
+        subsystem: "171E1025",
+        devices: &["25AC", "25AD", "28A1"],
+    },
+    Platform {
+        name: "Nitro ANV15-52",
+        subsystem: "18541025",
+        devices: &["25AC", "25AD", "28A1"],
+    },
+];
+
+fn candidate(id: &Identity) -> Option<&'static Platform> {
+    let revision = id.bios.strip_prefix('V')?;
+    let (major, minor) = revision.split_once('.')?;
+    if !id.vendor.eq_ignore_ascii_case("Acer")
+        || id.board.trim().is_empty()
+        || (id.model == "Nitro ANV15-51" && id.board != "Sportage_RTH")
+        || !matches!(major, "1" | "2")
+        || minor.len() != 2
+        || !minor.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    V15.iter().find(|p| p.name == id.model)
+}
+
+pub fn basic_model() -> Option<&'static str> {
+    let id = Identity::read().ok()?;
+    if id.profile().is_some() {
+        return None;
+    }
+    candidate(&id).map(|p| p.name)
+}
+
+fn v15_check(report: &Value, id: &Identity) -> Result<(), &'static str> {
+    let platform = candidate(id).ok_or("unsupported identity or BIOS format")?;
+    if !label(report, "manufacturer").eq_ignore_ascii_case("Acer")
+        || report["model"] != id.model
+        || report["systemProductName"] != id.model
+        || report["board"] != id.board
+        || report["bios"] != id.bios
+    {
+        return Err("inconsistent or missing CIM identity");
+    }
+    let ids = report["displayHardwareIds"]
+        .as_array()
+        .ok_or("missing PCI inventory")?;
+    let mut gpu = ids
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| s.starts_with(r"PCI\VEN_10DE&"));
+    let found = gpu.next().ok_or("missing NVIDIA GPU")?;
+    if gpu.next().is_some()
+        || !platform
+            .devices
+            .iter()
+            .any(|dev| found == format!(r"PCI\VEN_10DE&DEV_{dev}&SUBSYS_{}", platform.subsystem))
+    {
+        return Err("unrecognized NVIDIA device or subsystem");
+    }
+    let agent = report["agentHardwareIds"]
+        .as_array()
+        .ok_or("missing ACPI inventory")?;
+    if agent.len() != 1
+        || !["1001", "1002", "1101", "1102", "1301", "1302"]
+            .iter()
+            .any(|sub| agent[0] == format!(r"ACPI\VEN_1025&DEV_165F&SUBSYS_{sub}1025"))
+    {
+        return Err("unrecognized Acer ACPI device");
+    }
+    let mut interfaces = report["interfaces"]
+        .as_array()
+        .ok_or("missing WMI inventory")?
+        .iter()
+        .filter(|i| i["class"] == GAMING);
+    if interfaces
+        .next()
+        .is_none_or(|i| i["instances"] != json!([super::v15::INSTANCE]))
+        || interfaces.next().is_some()
+        || ["sensors", "modes", "fans"]
+            .iter()
+            .any(|k| report["interfaceEvidence"][*k] != "match")
+    {
+        return Err("missing or incompatible AcerGamingFunction");
+    }
+    Ok(())
 }
 
 // The bundled matrix is a fixed eight-column export with no embedded commas.
@@ -62,6 +170,7 @@ pub fn models() -> Value {
             "model": name,
             "v3Plug": fields[1] == "True",
             "v5Installer": fields[5] == "True",
+            "v15Candidate": V15.iter().any(|p|p.name == name),
             "gpuEntries": fields[6].parse::<u32>().expect("bundled GPU count"),
             "verifiedBios": PROFILES.iter().filter(|p| p.model == name).map(|p| p.bios).collect::<Vec<_>>()
         })
@@ -70,8 +179,9 @@ pub fn models() -> Value {
 }
 
 pub fn list_text(rows: &Value) -> String {
-    let mut lines =
-        vec!["MODEL              V3 PLUG   V5 LIST   GPU ENTRIES   VERIFIED BIOS".to_owned()];
+    let mut lines = vec![
+        "MODEL              V3 PLUG   V5 LIST   GPU ENTRIES   V15 CHECK  VERIFIED BIOS".to_owned(),
+    ];
     for row in rows.as_array().unwrap() {
         let mark = |key: &str| if row[key] == true { "yes" } else { "-" };
         let versions = row["verifiedBios"]
@@ -81,11 +191,12 @@ pub fn list_text(rows: &Value) -> String {
             .filter_map(Value::as_str)
             .collect::<Vec<_>>();
         lines.push(format!(
-            "{:<19}{:<10}{:<10}{:<14}{}",
+            "{:<19}{:<10}{:<10}{:<14}{:<11}{}",
             label(row, "model"),
             mark("v3Plug"),
             mark("v5Installer"),
             row["gpuEntries"].as_u64().unwrap(),
+            mark("v15Candidate"),
             if versions.is_empty() {
                 "-".into()
             } else {
@@ -192,6 +303,14 @@ fn classify(mut report: Value, id: Option<&Identity>) -> Value {
     for &(feature, class, expected) in METHODS {
         report["interfaceEvidence"][feature] = json!(evidence(&report, class, expected));
     }
+    if let Some(id) = id.filter(|id| candidate(id).is_some()) {
+        let check = v15_check(&report, id);
+        report["v15"] = json!({"metadataMatch":check.is_ok(),"blockedBy":check.err()});
+        if profile.is_none() && check.is_ok() {
+            report["access"] = json!("v15-basic");
+            report["reason"] = json!("requires-live-check");
+        }
+    }
     report
 }
 
@@ -226,6 +345,12 @@ pub fn describe(report: &Value, pt: bool) -> String {
                 "Perfil validado. Os controles ainda dependem do driver e do dispositivo.",
             )
             .to_string()
+        } else if report["access"] == "v15-basic" {
+            tr(
+                "V15 basic controls require a live check. Run nitrosense v15-check.",
+                "Controles básicos V15 sujeitos à leitura ao vivo. Use nitrosense v15-check.",
+            )
+            .into()
         } else {
             format!(
                 "{} ({})",
@@ -238,6 +363,9 @@ pub fn describe(report: &Value, pt: bool) -> String {
         },
     ];
     let catalog = &report["catalog"];
+    if let Some(reason) = report["v15"]["blockedBy"].as_str() {
+        lines.push(format!("V15 — {reason}"));
+    }
     if catalog.is_object() {
         let mark = |key: &str| {
             if catalog[key] == true {
@@ -325,6 +453,72 @@ mod tests {
             model: "Nitro ANV15-51".into(),
             board: "Sportage_RTH".into(),
             bios: "V1.60".into(),
+        }
+    }
+
+    #[test]
+    fn v15_metadata_matches_twelve_pci_combinations_without_granting_full_access() {
+        let mut count = 0;
+        for platform in V15 {
+            let id = Identity {
+                model: platform.name.into(),
+                bios: "V1.59".into(),
+                ..local()
+            };
+            assert!(id.profile().is_none());
+            for dev in platform.devices {
+                let methods = METHODS
+                    .iter()
+                    .filter(|(_, class, _)| *class == GAMING)
+                    .flat_map(|(_, _, names)| names.iter())
+                    .collect::<Vec<_>>();
+                let data = json!({
+                    "manufacturer":"Acer","model":id.model,"systemProductName":id.model,
+                    "bios":id.bios,"board":id.board,
+                    "displayHardwareIds":[format!(r"PCI\VEN_10DE&DEV_{dev}&SUBSYS_{}",platform.subsystem)],
+                    "agentHardwareIds":[r"ACPI\VEN_1025&DEV_165F&SUBSYS_10021025"],
+                    "interfaces":[{"class":GAMING,"instances":[super::super::v15::INSTANCE],"methods":methods}]
+                });
+                assert_eq!(classify(data.clone(), Some(&id))["access"], "v15-basic");
+                count += 1;
+                for key in [
+                    "agentHardwareIds",
+                    "displayHardwareIds",
+                    "model",
+                    "board",
+                    "bios",
+                    "interfaces",
+                ] {
+                    let mut bad = data.clone();
+                    bad[key] = Value::Null;
+                    assert_eq!(classify(bad, Some(&id))["access"], "inventory-only");
+                }
+                let mut bad = data.clone();
+                bad["interfaces"][0]["instances"] = json!([r"ACPI\PNP0C14\APGe_1"]);
+                assert_eq!(classify(bad, Some(&id))["access"], "inventory-only");
+                let mut bad = data;
+                bad["interfaces"][0]["methods"][0] = json!("GetGamingSysInfo(UInt64 gmInput)");
+                assert_eq!(classify(bad, Some(&id))["access"], "inventory-only");
+            }
+        }
+        assert_eq!(count, 12);
+    }
+
+    #[test]
+    fn v15_identity_rejects_placeholder_revisions_and_similar_names() {
+        for bios in ["", "V1", "1.60", "V1.60beta", "V1.6x", "V9.00"] {
+            assert!(candidate(&Identity {
+                bios: bios.into(),
+                ..local()
+            })
+            .is_none());
+        }
+        for model in ["Nitro ANV15-5", "Nitro ANV15-51x", "Nitro ANV16-41"] {
+            assert!(candidate(&Identity {
+                model: model.into(),
+                ..local()
+            })
+            .is_none());
         }
     }
 

@@ -36,6 +36,7 @@ const OPTIONS: [(Setting, &str); 6] = [
     (Setting::Fan, "max"),
 ];
 const CUSTOM: usize = OPTIONS.len();
+const BASIC: [(Setting, &str); 5] = [OPTIONS[0], OPTIONS[1], OPTIONS[3], OPTIONS[4], OPTIONS[5]];
 
 fn slider(target: u64) -> String {
     let pos = target / fan::STEP;
@@ -65,7 +66,12 @@ enum Snapshot {
     Settings(Value),
 }
 
-fn read_page(devices: bool) -> AppResult<Snapshot> {
+fn read_page(devices: bool, basic: bool) -> AppResult<Snapshot> {
+    if basic {
+        let mut state = crate::v15::check()?;
+        let speeds = state["rpm"].take();
+        return Ok(Snapshot::Performance(state, speeds));
+    }
     if devices {
         return Ok(Snapshot::Settings(device::settings()));
     }
@@ -92,6 +98,7 @@ impl Page {
 
 #[derive(Default)]
 struct Dashboard {
+    basic: bool,
     model: &'static str,
     pt: bool,
     targets: Option<[u64; 2]>,
@@ -122,6 +129,13 @@ impl Dashboard {
             return text;
         }
         match text {
+            "V15 basic controls. Changes are not saved." => {
+                "Controles básicos V15. Alterações sem persistência."
+            }
+            "Up/Down or 1-5  Select     Enter  Apply     R  Refresh" => {
+                "↑/↓ ou 1-5  Selecionar    Enter  Aplicar    R  Atualizar"
+            }
+            "W  Firmware   L  Language   Q  Quit" => "W  Firmware   L  Idioma   Q  Sair",
             "quiet" => "silencioso",
             "balanced" => "equilibrado",
             "performance" => "desempenho",
@@ -224,6 +238,7 @@ impl Dashboard {
                     .replace(" is already ", " já está em ")
                     .replace("Saved for ac.", "Salvo para tomada.")
                     .replace("Saved for battery.", "Salvo para bateria.")
+                    .replace("Current session only.", "Sem salvar.")
                     .replace("Verified after 3 s.", "Verificado após 3 s.")
                     .replace("no 30 s timeout", "sem temporizador")
                     .replace("unknown cutoff", "limite desconhecido")
@@ -274,6 +289,8 @@ impl Dashboard {
     fn navigate(&mut self, code: KeyCode) {
         let count = if self.device_page {
             device::KEYS.len() * 2
+        } else if self.basic {
+            BASIC.len()
         } else {
             CUSTOM + 2
         };
@@ -306,7 +323,8 @@ impl Dashboard {
         if page.task.is_some() || (!force && page.fresh(devices)) {
             return;
         }
-        page.task = Some(thread::spawn(move || read_page(devices)));
+        let basic = self.basic;
+        page.task = Some(thread::spawn(move || read_page(devices, basic)));
     }
 
     fn show_page(&mut self, force: bool) {
@@ -329,6 +347,9 @@ impl Dashboard {
     }
 
     fn switch_page(&mut self) {
+        if self.basic {
+            return;
+        }
         self.device_page = !self.device_page;
         self.selected = 0;
         self.show_page(false);
@@ -395,6 +416,26 @@ impl Dashboard {
     }
 
     fn apply(&mut self) -> AppResult<String> {
+        if self.basic {
+            if self.state["access"] != "v15-basic" {
+                return Err("Some readings unavailable. Press R to retry.".into());
+            }
+            let (kind, target) = BASIC[self.selected];
+            let result = crate::v15::change(kind, target);
+            self.state = Value::Null;
+            self.speeds = Value::Null;
+            self.firmware.clear();
+            let updated = crate::v15::check();
+            if let Ok(mut state) = updated {
+                self.speeds = state["rpm"].take();
+                self.state = state;
+            }
+            let response = result?;
+            if self.state.is_null() {
+                return Err("Some readings unavailable. Press R to retry.".into());
+            }
+            return Ok(render(&Action::Change(kind, target.into()), &response));
+        }
         if self.device_page {
             let key = device::KEYS[self.selected / 2];
             let op = if self.selected % 2 == 0 { "on" } else { "off" };
@@ -584,7 +625,12 @@ impl Dashboard {
             )?;
             row(5, MUTED, "    PERFORMANCE MODE")?;
             row(10, MUTED, "    FAN CONTROL")?;
-            for (i, (kind, name)) in OPTIONS.iter().enumerate() {
+            let options = if self.basic {
+                BASIC.as_slice()
+            } else {
+                OPTIONS.as_slice()
+            };
+            for (i, (kind, name)) in options.iter().enumerate() {
                 let selected = i == self.selected;
                 let active = label(s, kind.key()) == *name;
                 let note = if active {
@@ -604,7 +650,11 @@ impl Dashboard {
                     Color::White
                 };
                 row(
-                    6 + i as u16 + u16::from(i >= 4),
+                    if *kind == Setting::Fan {
+                        11 + (i + 2 - options.len()) as u16
+                    } else {
+                        6 + i as u16
+                    },
                     color,
                     &format!(
                         " {}  {}   {:<18} {}",
@@ -617,7 +667,7 @@ impl Dashboard {
             }
             let custom = self.custom_selected();
             let targets = self.fan_targets();
-            for (i, name) in ["CPU", "GPU"].iter().enumerate() {
+            for (i, name) in ["CPU", "GPU"].iter().enumerate().filter(|_| !self.basic) {
                 let selected = self.selected == CUSTOM + i;
                 let color = if selected {
                     ORANGE
@@ -648,7 +698,9 @@ impl Dashboard {
             row(
                 17,
                 MUTED,
-                if custom {
+                if self.basic {
+                    "V15 basic controls. Changes are not saved."
+                } else if custom {
                     "Left/Right  +/-1000 RPM target     Enter  Apply both"
                 } else {
                     &gpu
@@ -657,12 +709,20 @@ impl Dashboard {
             row(
                 18,
                 Color::White,
-                "Up/Down or 1-8  Select     Enter  Apply     R  Refresh",
+                if self.basic {
+                    "Up/Down or 1-5  Select     Enter  Apply     R  Refresh"
+                } else {
+                    "Up/Down or 1-8  Select     Enter  Apply     R  Refresh"
+                },
             )?;
             row(
                 19,
                 MUTED,
-                "Tab  Devices   W  Firmware   L  Language   Q  Quit",
+                if self.basic {
+                    "W  Firmware   L  Language   Q  Quit"
+                } else {
+                    "Tab  Devices   W  Firmware   L  Language   Q  Quit"
+                },
             )?;
         }
         queue!(out, ResetColor)?;
@@ -723,12 +783,13 @@ pub fn inventory() -> io::Result<()> {
     }
 }
 
-pub fn run(model: &'static str) -> io::Result<()> {
+pub fn run(model: &'static str, basic: bool) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _guard = Screen;
     execute!(stdout(), EnterAlternateScreen, Hide)?;
     let mut ui = Dashboard {
         model,
+        basic,
         pt: crate::persist::portuguese(),
         ..Dashboard::default()
     };
@@ -815,6 +876,22 @@ pub fn run(model: &'static str) -> io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn basic_dashboard_has_no_custom_fan_performance_or_device_page() {
+        let mut ui = Dashboard {
+            basic: true,
+            ..Default::default()
+        };
+        ui.navigate(KeyCode::Up);
+        assert_eq!(BASIC[ui.selected], (Setting::Fan, "max"));
+        ui.navigate(KeyCode::Char('7'));
+        assert!(!ui.custom_selected());
+        ui.switch_page();
+        assert!(!ui.device_page);
+        assert!(!BASIC.contains(&(Setting::Mode, "performance")));
+        assert!(ui.apply().is_err());
+    }
 
     #[test]
     fn gpu_hint_only_shows_measured_offset_in_performance_on_ac() {
