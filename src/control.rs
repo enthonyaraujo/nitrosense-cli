@@ -92,9 +92,33 @@ pub fn decode_wmi(raw: u64) -> AppResult<Value> {
     Ok(json!({"mode":name, "code":format!("0x{raw:04X}")}))
 }
 
+/// Preserve the scenario view in a local snapshot. Never modify the OEM file.
 pub fn profiles() -> AppResult<Value> {
-    let text = std::fs::read_to_string(CONFIG).map_err(|e| format!("Cannot read {CONFIG}: {e}"))?;
-    parse_profiles(&text)
+    let dir = crate::persist::directory()?;
+    let local = dir.join("profiles.json");
+    match std::fs::read_to_string(&local) {
+        Ok(text) => {
+            let rows: Value =
+                serde_json::from_str(&text).map_err(|_| "Invalid local profiles.json.")?;
+            if !rows.is_array() {
+                return Err("Invalid local profiles.json.".into());
+            }
+            Ok(rows)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let text = match std::fs::read_to_string(CONFIG) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!([])),
+                Err(e) => return Err(e.to_string()),
+            };
+            let rows = parse_profiles(&text)?;
+            if !rows.as_array().unwrap().is_empty() {
+                crate::persist::write(&dir, "profiles.json", &rows.to_string())?;
+            }
+            Ok(rows)
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 pub(crate) fn parse_profiles(text: &str) -> AppResult<Value> {

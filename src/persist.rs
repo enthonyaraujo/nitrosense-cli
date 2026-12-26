@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-fn directory() -> AppResult<PathBuf> {
+pub(crate) fn directory() -> AppResult<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is missing.")?;
     Ok(PathBuf::from(local)
         .join("NitroSense-CLI")
@@ -25,7 +25,7 @@ fn read(dir: &Path, name: &str) -> AppResult<Option<String>> {
     }
 }
 
-fn write(dir: &Path, name: &str, value: &str) -> AppResult<()> {
+pub(crate) fn write(dir: &Path, name: &str, value: &str) -> AppResult<()> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let temp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&temp).map_err(|e| e.to_string())?;
