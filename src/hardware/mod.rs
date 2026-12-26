@@ -65,6 +65,34 @@ fn behavior_word(mode: u64) -> AppResult<u64> {
     Ok(9 | (code << 16) | (code << 22))
 }
 
+fn fan_limits() -> Value {
+    json!(
+        ["CPU", "GPU"].map(|name| json!({"fan_name":name,"fan_index":0,
+        "fan_custom_min_speed":crate::fan::FLOOR,"fan_custom_max_speed":100}))
+    )
+}
+
+fn fan_data(mode: u64, percent: [u64; 2]) -> AppResult<Value> {
+    if percent.iter().any(|&p| p > 100) {
+        return Err("Invalid fan percentage.".into());
+    }
+    let rows = [0, 1].map(|i| {
+        json!({"fan_name":(["CPU","GPU"][i]),"fan_index":0,
+        "fan_custom_auto":u8::from(mode!=2),"fan_custom_speed":percent[i]})
+    });
+    Ok(json!({"mode":mode,"custom_fan_data":rows}))
+}
+
+fn manual_words(percent: [u64; 2]) -> AppResult<[u64; 2]> {
+    if !percent
+        .iter()
+        .all(|p| (crate::fan::FLOOR..=100).contains(p))
+    {
+        return Err("Invalid manual fan speed.".into());
+    }
+    Ok([1 | (percent[0] << 8), 4 | (percent[1] << 8)])
+}
+
 pub struct Session {
     model: &'static str,
     wmi: Wmi,
@@ -138,16 +166,8 @@ impl Session {
     }
     fn fan(&self) -> AppResult<Value> {
         let mode = decode_behavior(self.gaming("GetGamingFanBehavior", Input::Word(9))?)?;
-        let channel = |name: &str, id| -> AppResult<Value> {
-            let percent = self.gaming("GetGamingFanSpeed", Input::Word(id))?;
-            if percent > 100 {
-                return Err("Invalid fan percentage.".into());
-            }
-            Ok(
-                json!({"fan_name":name,"fan_index":0,"fan_custom_auto":u8::from(mode!=2),"fan_custom_speed":percent}),
-            )
-        };
-        Ok(json!({"mode":mode,"custom_fan_data":[channel("CPU",1)?,channel("GPU",4)?]}))
+        let channel = |id| self.gaming("GetGamingFanSpeed", Input::Word(id));
+        fan_data(mode, [channel(1)?, channel(4)?])
     }
     fn behavior(&self, mode: u64) -> AppResult<()> {
         self.set("SetGamingFanBehavior", behavior_word(mode)?)
@@ -157,10 +177,8 @@ impl Session {
         if mode != 2 {
             return self.behavior(mode);
         }
-        let [cpu, gpu] = crate::fan::manual(value).ok_or("Missing CPU/GPU percentages.")?;
-        if !(30..=100).contains(&cpu) || !(30..=100).contains(&gpu) {
-            return Err("Invalid manual fan speed.".into());
-        }
+        let percent = crate::fan::manual(value).ok_or("Missing CPU/GPU percentages.")?;
+        let words = manual_words(percent)?;
         for id in [0x201, 0x601] {
             if !(1..=20000).contains(&self.sensor(id)?) {
                 return Err("Both fans must report positive RPM.".into());
@@ -168,9 +186,10 @@ impl Session {
         }
         let write = || -> AppResult<()> {
             self.behavior(2)?;
-            self.set("SetGamingFanSpeed", 1 | (cpu << 8))?;
-            self.set("SetGamingFanSpeed", 4 | (gpu << 8))?;
-            if crate::fan::manual(&self.fan()?) != Some([cpu, gpu]) {
+            for word in words {
+                self.set("SetGamingFanSpeed", word)?;
+            }
+            if crate::fan::manual(&self.fan()?) != Some(percent) {
                 return Err("Manual speed readback failed.".into());
             }
             Ok(())
@@ -303,23 +322,39 @@ impl Acer for Session {
         Gpu::open(self.model)?.sample().map(Some)
     }
     fn call(&mut self, op: &str, value: Value) -> AppResult<Value> {
-        Ok(match op{
-            "temperatures"=>self.temperatures(),
-            "version"=>json!("WMI/ACPI"),
-            "power"=>json!(u8::from(supply()?=="ac")),
-            "mode"=>json!(self.mode()?),
-            "modes"=>{
-                let mask=self.misc(10)?;
-                json!(control::MODES.iter().filter_map(|&(n,_)|(mask&(1<<n)!=0).then_some(n)).collect::<Vec<_>>())
+        Ok(match op {
+            "temperatures" => self.temperatures(),
+            "version" => json!("WMI/ACPI"),
+            "power" => json!(u8::from(supply()? == "ac")),
+            "mode" => json!(self.mode()?),
+            "modes" => {
+                let mask = self.misc(10)?;
+                json!(control::MODES
+                    .iter()
+                    .filter_map(|&(n, _)| (mask & (1 << n) != 0).then_some(n))
+                    .collect::<Vec<_>>())
             }
-            "set-mode"=>{self.write_mode(value.as_u64().ok_or("Missing mode.")?)?;json!(true)}
-            "fan"=>self.fan()?,
-            "fans"=>json!(["CPU","GPU"].map(|name|json!({"fan_name":name,"fan_index":0,"fan_custom_min_speed":30,"fan_custom_max_speed":100}))),
-            "set-fan"=>{self.write_fan(&value)?;json!(true)}
-            "rpm"=>json!({"cpu":self.sensor(0x201).ok(),"gpu":self.sensor(0x601).ok()}),
-            "backlight"=>json!(self.timeout()?),
-            "set-backlight"=>{self.write_timeout(match value.as_u64(){Some(1)=>true,Some(0)=>false,_=>return Err("Invalid keyboard switch.".into())})?;json!(true)}
-            _=>return Err(format!("Unknown hardware operation {op}.")),
+            "set-mode" => {
+                self.write_mode(value.as_u64().ok_or("Missing mode.")?)?;
+                json!(true)
+            }
+            "fan" => self.fan()?,
+            "fans" => fan_limits(),
+            "set-fan" => {
+                self.write_fan(&value)?;
+                json!(true)
+            }
+            "rpm" => json!({"cpu":self.sensor(0x201).ok(),"gpu":self.sensor(0x601).ok()}),
+            "backlight" => json!(self.timeout()?),
+            "set-backlight" => {
+                self.write_timeout(match value.as_u64() {
+                    Some(1) => true,
+                    Some(0) => false,
+                    _ => return Err("Invalid keyboard switch.".into()),
+                })?;
+                json!(true)
+            }
+            _ => return Err(format!("Unknown hardware operation {op}.")),
         })
     }
 }
