@@ -66,13 +66,13 @@ enum Snapshot {
 }
 
 fn read_page(devices: bool, basic: bool) -> AppResult<Snapshot> {
+    if devices {
+        return Ok(Snapshot::Settings(device::settings()));
+    }
     if basic {
         let mut state = crate::v15::check()?;
         let speeds = state["rpm"].take();
         return Ok(Snapshot::Performance(state, speeds));
-    }
-    if devices {
-        return Ok(Snapshot::Settings(device::settings()));
     }
     let mut hw = Session::open()?;
     let state = control::status(&mut hw)?;
@@ -138,7 +138,10 @@ impl Dashboard {
                 "Controles básicos V15. Alterações sem persistência."
             }
 
-            "W  Firmware   L  Language   Q  Quit" => "W  Firmware   L  Idioma   Q  Sair",
+            "read only" => "só leitura",
+            "Setting unavailable or read only. Press R to refresh." => {
+                "Ajuste indisponível ou só leitura. R para atualizar."
+            }
             "quiet" => "silencioso",
             "balanced" => "equilibrado",
             "performance" => "desempenho",
@@ -357,9 +360,6 @@ impl Dashboard {
     }
 
     fn switch_page(&mut self) {
-        if self.basic {
-            return;
-        }
         self.device_page = !self.device_page;
         self.selected = 0;
         self.show_page(false);
@@ -429,7 +429,7 @@ impl Dashboard {
     }
 
     fn apply(&mut self) -> AppResult<String> {
-        if self.basic {
+        if self.basic && !self.device_page {
             if self.state["access"] != "v15-basic" {
                 return Err("Some readings unavailable. Press R to retry.".into());
             }
@@ -466,6 +466,11 @@ impl Dashboard {
         }
         if self.device_page {
             let key = device::KEYS[self.selected / 2];
+            if !self.settings[key]["enabled"].is_boolean()
+                || self.settings[key]["writable"] == false
+            {
+                return Err("Setting unavailable or read only. Press R to refresh.".into());
+            }
             let op = if self.selected % 2 == 0 { "on" } else { "off" };
             let response = device::execute(key, op);
             self.settings[key] = match &response {
@@ -544,7 +549,9 @@ impl Dashboard {
             for (index, key) in device::KEYS.iter().enumerate() {
                 let y = 2 + 4 * index as u16;
                 let active = self.settings[*key]["enabled"].as_bool();
+                let locked = self.settings[*key]["writable"] == false;
                 let state = match active {
+                    Some(_) if locked => "read only",
                     Some(true) => "on",
                     Some(false) => "off",
                     None if self.pages[1].task.is_some() => "loading...",
@@ -559,7 +566,9 @@ impl Dashboard {
                     let i = index * 2 + offset;
                     let selected = self.selected == i;
                     let current = active == Some(offset == 0);
-                    let color = if selected {
+                    let color = if locked || active.is_none() {
+                        MUTED
+                    } else if selected {
                         ORANGE
                     } else if current {
                         Color::Green
@@ -750,11 +759,7 @@ impl Dashboard {
             row(
                 19,
                 MUTED,
-                if self.basic {
-                    "W  Firmware   L  Language   Q  Quit"
-                } else {
-                    "Tab  Devices   W  Firmware   L  Language   Q  Quit"
-                },
+                "Tab  Devices   W  Firmware   L  Language   Q  Quit",
             )?;
         }
         queue!(out, ResetColor)?;
@@ -930,9 +935,16 @@ mod tests {
         ui.navigate(KeyCode::Char('8'));
         ui.navigate(KeyCode::Left);
         assert_eq!(ui.fan_targets(), [5000, 3000]);
+        assert!(ui.apply().is_err());
+        ui.pages[1].updated = Some(Instant::now());
         ui.switch_page();
-        assert!(!ui.device_page);
+        assert!(ui.device_page);
         assert!(OPTIONS.contains(&(Setting::Mode, "performance")));
+        assert!(ui.apply().is_err());
+        ui.settings = json!({"battery-limit":{"enabled":false,"writable":false}});
+        assert!(ui.apply().unwrap_err().contains("read only"));
+        ui.navigate(KeyCode::Char('6'));
+        assert_eq!(ui.selected, 5);
         assert!(ui.apply().is_err());
     }
 
